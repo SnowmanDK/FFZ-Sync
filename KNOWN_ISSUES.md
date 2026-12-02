@@ -28,7 +28,7 @@ The intended interval calculation is:
 | 5 to less than 10 hours | 6 months |
 | 10 hours or more | 3 months |
 
-The current implementation relies on available Moonraker print history.
+The current implementation relies on available Moonraker print history and requires at least 90 days of usable history for automatic interval calculation. During the clean-install test on the Creator 5 Pro, both automatic fan intervals were unavailable; manual intervals remained available.
 
 Moonraker history may not cover the printer's complete operating lifetime. Consequently, the calculated average may not accurately represent actual printer usage.
 
@@ -50,7 +50,7 @@ For extruders that were already in use before FFZ Sync was installed, the initia
 
 For example, an extruder with 1,000 existing operating hours should have consumed approximately 33.3% of its initial 3,000-hour maintenance interval, assuming no previous gear service.
 
-The current implementation may not correctly represent this initial usage.
+The current implementation may not correctly represent this initial usage. In the clean-install test, entering 274.95 total printer hours and distributing them equally across four extruders produced 68.7375 lifetime hours per extruder, but the initial Feed Motor Gear usage since service remained zero.
 
 **Workaround:** Consider the extruder's actual operating lifetime when determining whether maintenance is required. Do not rely exclusively on the displayed maintenance percentage.
 
@@ -99,6 +99,8 @@ For example:
 Entering `274.57` does not represent 274 hours and 57 minutes.
 
 This is not a calculation error in FFZ Sync, but clearer user-interface guidance would help prevent incorrect manual entries.
+
+**Important:** Pressing Enter in the initial extruder setup saves the entered values immediately. Review the total and individual extruder estimates before pressing Enter.
 
 ---
 
@@ -218,7 +220,9 @@ The inspected Orca Slicer plugin API does not expose a supported method for inde
 
 Consequently, the displayed Orca Slicer filament color may not always match the physical filament color reported by Spoolman.
 
-Users should verify physical filament assignments before starting a print.
+FFZ Sync displays the filament color reported by Spoolman, but cannot independently synchronize the Orca Slicer channel color through the inspected API. This is an Orca Slicer plugin API limitation, not an FFZ Sync synchronization defect.
+
+**Workaround:** Set the channel swatch color manually in Orca Slicer and verify physical filament assignments before starting a print.
 
 ---
 
@@ -275,11 +279,11 @@ Users should verify Moonraker and Spoolman connectivity before investigating pot
 
 **Status:** Experimental
 
-Physical nozzle management and Moonraker-based usage tracking may operate without a configured Spoolman server.
+Spoolman is optional for physical component management. The clean-install test on the Creator 5 Pro confirmed that nozzle registration, assignment, maintenance configuration and initial extruder setup are available without Spoolman.
 
-Filament synchronization requires Spoolman.
+Filament synchronization requires Spoolman 0.27.1 or newer, including support for custom filament types. Without Spoolman, filament synchronization controls are unavailable.
 
-Nozzle Manager-only operation and operation on single-tool printers without AFC data require further hardware validation.
+End-to-end usage tracking without Spoolman and operation on single-tool printers without AFC data still require further hardware validation. The two completed four-tool tracking tests described below were performed after Spoolman was configured.
 
 ---
 
@@ -319,6 +323,91 @@ The following improvements were planned but were not completed:
 - Clearer guidance for decimal operating-hour input.
 
 These improvements remain potential tasks for future community development.
+
+---
+
+## 17. Historical Job Blocks New Component Usage Registration
+
+**Status:** Confirmed defect — unresolved; manual workaround verified
+
+**Priority:** Critical for reliable tracking on existing printers.
+
+### Symptoms
+
+- Live nozzle and extruder usage estimates may appear during printing, but completed jobs do not increase stored lifetime values.
+- The diagnostic log repeatedly reports `nozzle_history_scan_blocked` with reason `no_assignment_coverage_or_unsupported_gcode`.
+- History scans repeatedly report `candidates:1`, `assignment_coverage:0` and `newly_recorded:0`.
+- Assigning all currently installed nozzles does not resolve missing historical assignment coverage.
+
+### Root Cause
+
+The diag.17 history scanner processes jobs chronologically. If an older job cannot be estimated or attributed to a physical nozzle, it stops rather than advancing its history checkpoint. This protects against silently losing uncredited jobs, but can block every subsequent job when the older job predates FFZ Sync tracking. Extruder usage registration can also be affected.
+
+### Verified Workaround for a Clean Installation
+
+**Warning:** This is a manual data-file edit, not a general repair procedure. Advancing a checkpoint skips earlier jobs. Only use this procedure when you can establish a reliable boundary between historical jobs that should not be credited and new jobs that should be tracked. Never advance past an eligible, uncredited job. If an existing checkpoint or usage records are present, seek assistance rather than overwriting them.
+
+1. Ensure no print is running. Close Orca Slicer completely.
+2. Back up the entire `%APPDATA%\OrcaSlicer\FFZ Sync\` directory to a separate location.
+3. Retrieve Moonraker history in a browser using your printer's actual Moonraker base URL, for example `http://PRINTER_IP/server/history/list?limit=50&order=desc`. Use the actual Moonraker port if required. Retrieve additional history if necessary.
+4. Identify the last relevant terminal job that ended before tracking began, ensuring no eligible uncredited jobs would be skipped. Record its exact `job_id` and numeric `end_time` (Unix timestamp in seconds). Do not use the start time, the current time or the first new print's end time.
+5. Open `nozzle_registry.json` in the FFZ Sync data directory using a plain-text editor. Preserve all existing nozzle entries, assignments, service records and usage records.
+6. Add the top-level `history_checkpoints` object if it is absent. The key must match the printer address used in the registry's assignment history. The following is the actual example from the test installation, not a universal configuration:
+
+```json
+{
+  "history_checkpoints": {
+    "192.168.1.8": {
+      "last_processed_end_time": 1796122776.183595,
+      "last_processed_job_id": "0000A0"
+    }
+  }
+}
+```
+
+Merge this property into the existing JSON object; do not replace the entire file with this example. Substitute your own printer key, timestamp and job ID. Ensure valid JSON syntax, including commas between adjacent properties. Do not edit the extruder registry or pending transaction files as part of this workaround. If pending transaction files exist, seek assistance before editing.
+
+7. Save the registry and restart Orca Slicer. Check the diagnostic log using ALL EVENTS if necessary. Verify that eligible completed jobs are registered, lifetime values increase appropriately and the checkpoint advances. If the warning persists or unexpected changes occur, close Orca Slicer and investigate before continuing; retain the backup.
+8. Restart again and verify that the same job is not credited twice. Complete a new test print and confirm automatic registration without further manual edits.
+
+### Validation on Creator 5 Pro — 2 December 2026
+
+The historical checkpoint was set to job `0000A0`, the last completed job before the clean-install tracking test. Job `0000A1`, a four-color print, was then registered successfully. The nozzle and extruder lifetime increments agreed within rounding. A restart did not register the job again. A second identical print, `0000A2`, was registered automatically, and its final per-tool estimates matched the provisional estimates in the diagnostic log.
+
+| Tool | Estimated usage per test print (hours) |
+|---|---:|
+| S1 | 0.018199 |
+| S2 | 0.029568 |
+| S3 | 0.020006 |
+| S4 | 0.018300 |
+
+These are G-code-based estimates, not measured physical operating hours. The test verifies the workaround for this configuration, not every possible history recovery scenario.
+
+### Planned Improvement
+
+Initialize a safe tracking boundary for new installations without crediting jobs that predate valid physical assignments. Preserve existing checkpoints and eligible uncredited jobs. Distinguish permanently unattributable historical jobs from recoverable failures, and suppress repeated identical warnings without concealing new failures. Add regression tests for clean installation with existing history, subsequent registration, restart recovery and duplicate prevention.
+
+---
+
+## 18. Spoolman Test Connection Reports a False Failure
+
+**Status:** Confirmed defect — unresolved
+
+During clean installation, the following procedure successfully enabled Spoolman integration: enter the URL, click **Save URL**, approve the Orca Slicer network permission request, then click **Verify URL**. Filament information was retrieved successfully.
+
+However, **Test Connection** continued to report:
+
+> Connection failed: Spoolman host requires plugin reactivation and network approval
+
+The message persisted after restarting Orca Slicer, despite working spool retrieval, manual synchronization, Auto Apply and spool weight editing.
+
+![False Test Connection failure](docs/images/spoolman-test-connection-failed.png)
+
+![False failure after restart](docs/images/spoolman-test-connection-failed-after-restart.png)
+
+**Workaround:** Use Save URL and Verify URL for setup. Confirm actual connectivity by checking current spool information and a known spool assignment change. Test Connection is not required for successful setup. Do not ignore genuine connection failures when spool retrieval also fails, and do not bypass Orca Slicer's permission system.
+
+**Planned improvement:** Investigate the discrepancy between the connection test and the working Spoolman communication path. The exact underlying cause has not been established.
 
 ---
 

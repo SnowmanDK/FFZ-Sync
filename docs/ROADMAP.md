@@ -53,6 +53,28 @@ Physical component lifetime and maintenance history may represent hundreds or th
 
 Incorrectly resetting or duplicating these values can significantly reduce the usefulness of the Maintenance Manager.
 
+### Safe History Checkpoint Initialization
+
+**Status:** Confirmed defect in diag.17 — P0
+
+A historical job predating physical nozzle assignment can block chronological history processing indefinitely. The scanner stops when reliable assignment coverage or a valid G-code estimate is unavailable. Consequently, newer completed jobs may never be credited to either nozzle or extruder lifetime, even when live estimates are displayed correctly.
+
+A clean installation on a Creator 5 Pro reproduced this defect. A manually established checkpoint at the last completed job before tracking began allowed the next four-tool print to be registered. Restarting did not duplicate the credit, and a second four-tool print was registered automatically. Its provisional and final per-tool estimates agreed. These tests validate the workaround, not an automatic fix.
+
+See [Known Issues](../KNOWN_ISSUES.md) for the manual workaround and its precautions.
+
+#### Requirements
+
+- [ ] Establish a per-printer history baseline safely on first-time tracking initialization.
+- [ ] Distinguish pre-tracking jobs from eligible but temporarily uncreditable jobs.
+- [ ] Do not attribute historical usage to newly assigned physical nozzles without valid assignment coverage.
+- [ ] Do not silently advance past eligible uncredited jobs; retain a recoverable record of unresolved jobs.
+- [ ] Preserve existing checkpoints, usage records, component lifetimes and service baselines during upgrades.
+- [ ] Ensure nozzle and extruder registration remains consistent and recoverable after interrupted writes.
+- [ ] Suppress repeated identical warnings while retaining actionable diagnostics and appropriate retries.
+- [ ] Test fresh installations with existing history, missing G-code, assignment changes, restart recovery, multiple tools and duplicate prevention.
+- [ ] Verify that manually entered historical lifetime is not credited again.
+
 ## 4. P1 — Unfinished diag.18 Development
 
 The following improvements were planned for diag.18 but were not implemented.
@@ -96,7 +118,7 @@ The intended maintenance interval policy is:
 | 5 to less than 10 hours | 6 months |
 | 10 hours or more | 3 months |
 
-The current implementation relies on available Moonraker print history.
+The current implementation relies on available Moonraker print history and requires at least 90 days of usable history for automatic fan interval calculation.
 
 When the history does not cover the printer's actual lifetime, the calculated daily average may be misleading.
 
@@ -240,6 +262,19 @@ Further testing should verify that manually entered values are correctly propaga
 
 A value being saved successfully does not necessarily establish that all dependent calculations have been updated correctly.
 
+Clean-install testing confirmed that entering `274,95` hours distributed 68.7375 hours to each of four extruders. The initial Feed Motor Gear service usage nevertheless remained zero. Pressing Enter during initial setup saves immediately; clearer confirmation and input guidance should be considered.
+
+### 4.7 Spoolman Test Connection False Failure
+
+**Status:** Confirmed defect in diag.17; root cause not established
+
+After Save URL, network permission approval and Verify URL, spool retrieval and filament synchronization worked correctly. Test Connection nevertheless reported that plugin reactivation and network approval were required. Restarting Orca Slicer did not resolve the false failure.
+
+- [ ] Investigate discrepancies between the diagnostic connection test and the working spool retrieval path.
+- [ ] Ensure Test Connection reports the actual connectivity and permission state.
+- [ ] Preserve Orca Slicer's network permission requirements.
+- [ ] Add regression tests for initial approval, verification, restart and genuine connection failures.
+
 ## 5. P2 — Hardware Compatibility
 
 The Creator 5 Pro was the primary development and hardware testing platform.
@@ -263,7 +298,7 @@ The Creator 5 Pro was the primary development and hardware testing platform.
 
 - [ ] Verify single-tool operation.
 - [ ] Verify operation without AFC data where applicable.
-- [ ] Verify Nozzle Manager-only operation.
+- [ ] Verify Nozzle Manager-only operation on these models. Initial component setup without Spoolman has been demonstrated on the Creator 5 Pro; single-tool operation remains experimental.
 - [ ] Verify Moonraker history processing.
 - [ ] Review model-specific maintenance requirements.
 
@@ -313,9 +348,9 @@ Do not treat reported G-code file position as verified executed motion without s
 
 - [ ] Verify long-duration prints.
 - [ ] Verify large G-code files.
-- [ ] Verify multi-tool prints.
+- [ ] Extend multi-tool testing beyond the two successful four-tool Creator 5 Pro prints following the history checkpoint workaround.
 - [ ] Verify estimates after temporary network outages.
-- [ ] Verify reconciliation between provisional and final usage.
+- [ ] Extend reconciliation testing between provisional and final usage; matching estimates were confirmed for the second four-tool test.
 - [ ] Prevent provisional usage from being credited twice.
 
 ## 7. P2 — Network Reliability
@@ -398,7 +433,7 @@ Generic same-material fallback should follow the same priority.
 - [ ] Verify user and system preset conflicts.
 - [ ] Verify mixed filament channel protection.
 - [ ] Improve explanations when synchronization is skipped.
-- [ ] Investigate independent filament swatch color updates if supported by a future Orca Slicer API.
+- [ ] Investigate independent filament swatch color updates if supported by a future Orca Slicer API. The current API limitation is external to FFZ Sync; users must set Orca channel colors manually.
 
 Unknown materials must never silently fall back to PLA.
 
@@ -426,12 +461,12 @@ Automated tests should complement, not replace, real hardware integration testin
 
 Future documentation improvements may include:
 
-- [ ] Installation screenshots.
+- [x] Installation screenshots added to the revised documentation.
 - [ ] Annotated control panel screenshots.
 - [ ] Printer-specific configuration guides.
-- [ ] Nozzle Manager examples.
-- [ ] Extruder Manager examples.
-- [ ] Maintenance Manager examples.
+- [x] Nozzle Manager examples documented.
+- [x] Extruder Manager examples documented.
+- [x] Maintenance Manager examples documented.
 - [ ] Frequently asked questions.
 - [ ] Additional troubleshooting examples.
 - [ ] Compatibility information based on community testing.
@@ -446,6 +481,8 @@ A stable release should only be considered after the major known functional issu
 
 Suggested release criteria:
 
+- [ ] Resolve the P0 history checkpoint initialization defect.
+- [ ] Resolve the Spoolman Test Connection false failure.
 - [ ] Resolve the unfinished diag.18 maintenance issues.
 - [ ] Verify historical lifetime calculations.
 - [ ] Verify independent service baselines.
@@ -470,16 +507,18 @@ The recommended sequence for continuing development is:
 1. Establish a reproducible diag.17 baseline.
 2. Run the existing regression tests.
 3. Review persistent data structures.
-4. Implement printer commissioning date support.
-5. Correct historical printer lifetime handling.
-6. Implement automatic fan interval fallback calculations.
-7. Correct Feed Motor Gear maintenance baselines.
-8. Verify manual extruder lifetime distribution and dependent calculations.
-9. Add regression tests for all changes.
-10. Perform Creator 5 Pro hardware validation.
-11. Publish a new experimental release.
-12. Expand testing to additional Flashforge printer models.
-13. Prepare a stable release when justified by the available evidence.
+4. Resolve safe history checkpoint initialization and verify data integrity.
+5. Correct the Spoolman Test Connection diagnostic failure.
+6. Implement printer commissioning date support.
+7. Correct historical printer lifetime handling.
+8. Implement automatic fan interval fallback calculations.
+9. Correct Feed Motor Gear maintenance baselines.
+10. Verify manual extruder lifetime distribution and dependent calculations.
+11. Add regression tests for all changes.
+12. Perform Creator 5 Pro hardware validation.
+13. Publish a new experimental release.
+14. Expand testing to additional Flashforge printer models.
+15. Prepare a stable release when justified by the available evidence.
 
 Future contributors may choose a different implementation sequence where technically appropriate.
 

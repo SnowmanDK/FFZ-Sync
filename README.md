@@ -44,7 +44,8 @@ The Extruder Manager screenshot illustrates the known maintenance baseline and a
 - Protection of mixed filament channels.
 - Synchronization on printer profile changes.
 - Remaining filament weight and percentage.
-- Quick access to spool editing.
+- Quick editing of remaining spool weight directly in Spoolman.
+- Display of filament colors retrieved from Spoolman.
 
 ### Nozzle Manager
 
@@ -62,6 +63,7 @@ The Extruder Manager screenshot illustrates the known maintenance baseline and a
 ### Extruder Manager
 
 - Independent physical extruder usage tracking.
+- Live provisional extruder usage estimates.
 - Separate nozzle and extruder lifetime values.
 - Manual entry of existing operating hours.
 - Decimal input supporting both commas and periods.
@@ -112,18 +114,18 @@ Compatibility depends on the printer's Zmod configuration, available AFC interfa
 - A compatible Zmod-enabled Flashforge printer.
 - Moonraker access.
 - Compatible AFC lane and spool information for filament synchronization.
-- Spoolman 0.27.0 or newer for filament synchronization.
-- Network connectivity between the computer, printer and Spoolman server.
+- Spoolman 0.27.1 or newer for filament synchronization.
+- Network connectivity between the computer and printer, and to the Spoolman server when filament synchronization is used.
 
 The primary development environment was Windows with Orca Slicer 2.5.3 and a Flashforge Creator 5 Pro.
 
 The exact minimum compatible Zmod version has not been fully established.
 
-### Experimental Nozzle Manager-only mode
+### Operation without Spoolman
 
-Spoolman is required for filament synchronization but is not necessarily required for physical nozzle management and Moonraker-based usage tracking.
+Spoolman is required for filament synchronization, but is optional for physical component management and Moonraker-based usage tracking. Component-only operation without Spoolman was tested on the Creator 5 Pro.
 
-Operation without Spoolman and operation on single-tool printers without AFC data remain experimental and require additional hardware verification.
+Operation on single-tool printers without AFC data remains experimental and requires additional hardware verification. The history initialization issue described below can also affect component-only installations.
 
 ## Installation
 
@@ -144,13 +146,15 @@ Do not run multiple versions simultaneously.
 
 ## First-time Configuration
 
-Configure the Spoolman URL in FFZ Sync settings.
+For filament synchronization, enter the Spoolman URL in FFZ Sync settings, select **Save URL**, approve the legitimate network permission request and select **Verify URL** when prompted. Confirm that filament data appears in the panel. Leave Spoolman unconfigured if only component management is required.
 
 Orca Slicer may request permission to access the printer or Spoolman server. These permissions are controlled by Orca Slicer.
 
 FFZ Sync does not bypass Orca Slicer's permission system.
 
-If permission verification is unsuccessful, use the available verification controls or reactivate the plugin if required by Orca Slicer.
+If permission verification is unsuccessful, use the available verification controls or reactivate the plugin if required by Orca Slicer. In diag.17, **Test Connection** may incorrectly report that network approval or reactivation is required even after successful URL verification and normal Spoolman communication. See [Known Issues](KNOWN_ISSUES.md).
+
+Auto Apply is disabled by default. Enabling it establishes a baseline for subsequent filament identity changes; use **Sync All Channels** to synchronize existing selections.
 
 Before enabling Auto Apply:
 
@@ -181,6 +185,10 @@ Unknown materials must not silently fall back to PLA.
 
 Mixed filament channels are protected from automatic replacement.
 
+### Filament Channel Colors
+
+FFZ Sync displays filament colors retrieved from Spoolman, but cannot automatically change the filament channel swatch colors in Orca Slicer. This is a limitation of the current Orca Slicer plugin API, not a defect in FFZ Sync. Users must adjust Orca channel colors manually when necessary.
+
 ## Physical Component Tracking
 
 FFZ Sync distinguishes between physical nozzles and physical extruders.
@@ -199,7 +207,9 @@ The estimates represent nominal positive-extrusion motion time rather than measu
 
 Heating, idle time, acceleration, firmware behavior and real-time speed overrides are not fully represented.
 
-Live usage estimates are provisional.
+Live usage estimates are provisional and are not permanent lifetime credits. After a print is processed successfully, the final estimate is added to the relevant physical components.
+
+In two repeated four-color tests on the Creator 5 Pro, the recorded per-nozzle estimates were identical. In the second test, the provisional and final estimates matched for all four nozzles. This confirms consistency of the estimates for the tested G-code, not physical measurement accuracy.
 
 Interrupted or cancelled print jobs may be credited when sufficient valid checkpoint and G-code information is available.
 
@@ -227,21 +237,29 @@ For example:
 - Both `274.95` and `274,95` represent the same value.
 - `274.57` does not represent 274 hours and 57 minutes.
 
+In the initial extruder setup, pressing Enter saves the entered value immediately. Verify the decimal value before confirming it.
+
 ## Known Limitations
 
 This release is experimental and has several known limitations.
 
-- Automatic fan maintenance intervals require sufficient Moonraker history.
+- Automatic fan maintenance intervals require at least 90 days of Moonraker history; manual intervals can be used when automatic calculation is unavailable.
+- On a fresh installation with existing print history, an older job without valid assignment coverage can block subsequent permanent nozzle and extruder usage registration. Live estimates may still work. A manual history checkpoint workaround was successfully tested; see [Known Issues](KNOWN_ISSUES.md) before attempting it.
+- Spoolman Test Connection may report a false network permission error even when URL verification, filament retrieval and synchronization work.
 - A configurable printer commissioning date has not yet been implemented.
 - Initial Feed Motor Gear maintenance calculations may not correctly reflect extruder operating hours accumulated before FFZ Sync was installed.
 - Physical nozzle replacements cannot be detected automatically.
 - G-code-based operating hours are estimates, not direct measurements.
 - Missing historical information may affect usage calculations.
-- Updating Orca Slicer channel swatch colors without modifying filament presets is not exposed by the inspected plugin API.
+- Orca Slicer channel swatch colors cannot be synchronized automatically because the inspected plugin API does not expose the required operation. This is an external API limitation.
 - Printer models other than the Creator 5 Pro require additional hardware testing.
 - Experimental eight-channel configurations require further validation.
 
 The planned diag.18 improvements were not implemented.
+
+### Validation on the Creator 5 Pro
+
+Clean-install testing with Orca Slicer 2.5.3 verified plugin activation, component-only operation, Spoolman setup, manual synchronization, Auto Apply, spool weight editing, nozzle assignment and service history, and live nozzle and extruder estimates. After applying the history checkpoint workaround, permanent usage registration was verified for a four-color print, followed by a restart with no new nozzle usage records and a second automatically recorded four-color print. The initial extruder service baseline and Spoolman Test Connection issues remain unresolved. These results do not establish compatibility with other printer models or all print scenarios.
 
 ## Configuration and Data Storage
 

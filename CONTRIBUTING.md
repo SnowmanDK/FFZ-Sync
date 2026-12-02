@@ -37,11 +37,13 @@ Provide relevant information about your environment, including:
 - Flashforge printer model.
 - Orca Slicer version.
 - Zmod version.
-- Spoolman version.
+- Spoolman version, if configured (0.27.1 or newer is required for filament synchronization).
 - Operating system.
 - Steps to reproduce the issue.
 - Expected and actual behavior.
 - Relevant screenshots and diagnostic logs.
+
+For tracking issues, include whether this is a clean installation or an upgrade, whether live estimates appear, and whether completed jobs are permanently credited. Include relevant job IDs and diagnostic warnings, with sensitive information removed.
 
 Never include passwords, API keys, private network addresses or other sensitive information.
 
@@ -65,6 +67,8 @@ For larger architectural changes, compatibility questions or development proposa
 10. Submit a pull request describing your changes.
 
 Keep unrelated changes in separate pull requests whenever possible.
+
+Review the [Development Guide](docs/DEVELOPMENT.md), [Development Roadmap](docs/ROADMAP.md) and [Known Issues](KNOWN_ISSUES.md) before starting work. Prioritize data integrity and safe history initialization before extending maintenance calculations.
 
 ## Development Principles
 
@@ -93,6 +97,8 @@ Unknown materials must never silently fall back to PLA.
 
 Mixed filament channels must remain protected from automatic replacement.
 
+Spoolman is required for filament synchronization, but must remain optional for component-only operation. Independent Orca Slicer channel color updates are not exposed by the inspected plugin API; do not modify filament presets merely to work around this limitation.
+
 ### Component Tracking
 
 - Keep physical nozzle and extruder usage tracking independent.
@@ -102,6 +108,10 @@ Mixed filament channels must remain protected from automatic replacement.
 - Clearly distinguish estimated usage from measured operating time.
 - Do not assume that physical nozzle replacements can be detected automatically.
 - Protect active and pending print checkpoints from automatic cleanup.
+- Establish a safe history baseline on clean installations without attributing pre-installation jobs to newly assigned components.
+- Do not silently skip eligible uncredited jobs or advance an existing checkpoint merely to suppress warnings.
+- Preserve manually entered historical lifetime and avoid counting overlapping history twice.
+- Keep lifetime, tracking usage, provisional usage and independent service baselines distinct.
 
 ### Configuration and Permissions
 
@@ -110,6 +120,7 @@ Mixed filament channels must remain protected from automatic replacement.
 - Store FFZ Sync configuration and tracking data separately.
 - Preserve existing user data when introducing configuration changes.
 - Avoid unnecessary network requests and repetitive diagnostic messages.
+- Ensure connection diagnostics reflect actual service availability and permission state; investigate the known false Spoolman Test Connection failure without bypassing Orca Slicer permissions.
 
 ### User Interface
 
@@ -119,6 +130,7 @@ Mixed filament channels must remain protected from automatic replacement.
 - Clearly distinguish warnings, errors and informational messages.
 - Support both commas and periods in applicable decimal input fields.
 - Keep user-facing terminology consistent.
+- Make immediate-save behavior explicit, especially when pressing Enter in historical operating-hour fields.
 
 ## Testing Requirements
 
@@ -130,6 +142,9 @@ Before submitting changes:
 - Validate embedded JavaScript syntax.
 - Check relevant configuration and metadata files.
 - Verify that existing user data is preserved.
+- Test clean-install history initialization, recovery of eligible jobs, persistence across restarts and duplicate-registration protection.
+- Test component-only operation without Spoolman and verify that filament synchronization remains available when Spoolman is configured.
+- For maintenance changes, test historical lifetime, manual corrections and independent service records.
 - Document any hardware testing performed.
 - Clearly identify functionality that has not been hardware-tested.
 
@@ -147,6 +162,8 @@ Keep version information consistent across:
 - Source distribution archive.
 
 Python package versions must comply with PEP 440.
+
+Do not overwrite published packages with modified builds using the same version identifier. Documentation-only changes should not imply that a new software build has been released.
 
 Release notes should clearly describe changes, known limitations and compatibility status.
 

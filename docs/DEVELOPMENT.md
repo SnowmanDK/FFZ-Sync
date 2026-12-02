@@ -30,7 +30,7 @@ The primary development environment was:
 | Primary printer | Flashforge Creator 5 Pro |
 | Printer firmware environment | Zmod / Klipper |
 | Printer API | Moonraker |
-| Filament management | Spoolman |
+| Filament management | Spoolman 0.27.1 or newer for filament synchronization (optional for component management) |
 | Backend language | Python |
 | Frontend | HTML, CSS and JavaScript |
 | Distribution format | Python WHL |
@@ -244,7 +244,7 @@ Orca Slicer Plugin Integration
 
 The printer supplies AFC information, printer status, print history and other available tracking information.
 
-Spoolman supplies filament spool and material information.
+Spoolman supplies filament spool and material information. It is required for filament synchronization, but not for component management alone. Clean setup without Spoolman was exercised on the Creator 5 Pro; full tracking without Spoolman and single-tool configurations still require additional validation.
 
 The FFZ Sync backend processes these data sources and interacts with Orca Slicer's plugin API.
 
@@ -293,6 +293,8 @@ Unknown materials must never silently fall back to PLA.
 
 Mixed filament channels must remain protected from automatic replacement.
 
+The inspected Orca Slicer plugin API does not expose independent channel swatch color updates without modifying presets. FFZ Sync displays the Spoolman color, but users must set the Orca channel color manually. This is an external API limitation, not a filament resolver defect.
+
 ## 9. Component Tracking Principles
 
 Physical nozzle usage and extruder usage are separate concepts.
@@ -320,6 +322,61 @@ Interrupted and cancelled print recovery depends on available checkpoint informa
 The reported G-code file position is not guaranteed to represent physically executed motion.
 
 Changes to checkpoint handling must preserve protection against duplicate usage registration and accidental deletion of active or pending records.
+
+### History checkpoint initialization defect (P0)
+
+**Status:** Reproduced on diag.17; unresolved in the source code. A manual recovery was verified on December 2, 2026.
+
+The relevant implementation is `update_nozzle_usage_from_history(printer_ip)` in `FFZSync/__init__.py` (approximately lines 749–863 in the original diag.17 source). The helpers `_history_checkpoint` and `_checkpoint_after` are near lines 353–374.
+
+The scanner retrieves `/server/history/list?limit=50`, filters eligible completed, cancelled and error jobs, and orders them by `(end_time, job_id)`. A fresh registry without a checkpoint or legacy credited jobs treats every eligible job as a candidate. Assignment coverage requires an event for the same printer at or before the job start. If `_estimate_history_job` returns `None`, the scanner emits `nozzle_history_scan_blocked` with reason `no_assignment_coverage_or_unsupported_gcode` and breaks out of the loop. An `OSError` while retrieving G-code also stops advancement. This deliberately avoids skipping potentially creditable jobs, but an older job predating tracking can indefinitely block newer valid jobs. The duplicate-job check occurs after estimation, so inserting a dummy `usage_jobs` entry is not a reliable remedy.
+
+The nozzle registry is stored in `nozzle_registry.json` under the plugin data directory. Its top-level `history_checkpoints` object is keyed by printer IP. Each entry contains a numeric `last_processed_end_time` (Moonraker Unix timestamp in seconds) and a string `last_processed_job_id`. For example, the following is an illustrative schema, not a usable checkpoint for another printer:
+
+```json
+{
+  "history_checkpoints": {
+    "192.0.2.10": {
+      "last_processed_end_time": 1796122776.183595,
+      "last_processed_job_id": "0000A0"
+    }
+  }
+}
+```
+
+The existing writer commits nozzle-hour increments, per-job usage records and the checkpoint in the same registry snapshot. Preserve this property, the registry lock, and the pending/backup recovery mechanism (`.nozzle_registry.pending.json`, `nozzle_registry.backup.json`). Extruder tracking has a separate registry and checkpoint; do not assume a shared transaction across both registries.
+
+#### Observed recovery
+
+On the clean Creator 5 Pro installation, older jobs `00006F` and subsequently `000070` blocked the nozzle history scan. The new four-tool job `0000A1` was completed but not permanently credited. With Orca Slicer closed and the registry backed up, a per-printer checkpoint was established at the actual preceding completed job `0000A0`, which ended before tracking began. After restart, job `0000A1` was credited, and the checkpoint advanced. A subsequent restart did not replay the job. The next four-tool job `0000A2` was credited without further manual intervention.
+
+| Tool | Estimated hours per test job | Positive-extrusion moves |
+|---|---:|---:|
+| S1 | 0.018199 | 673 |
+| S2 | 0.029568 | 799 |
+| S3 | 0.020006 | 692 |
+| S4 | 0.018300 | 642 |
+
+The first recovery was confirmed in the nozzle and extruder registries. The second job's log reported matching provisional and final nozzle estimates. These are nominal G-code estimates, not measured operating time. The manual recovery did not require editing the extruder registry. See [Known Issues](../KNOWN_ISSUES.md) for the user-facing workaround and precautions. Never copy a checkpoint from another printer or advance past legitimate uncredited jobs.
+
+#### Proposed implementation and regression coverage
+
+- Establish an explicit per-printer tracking boundary for a genuinely new registry, without crediting jobs predating reliable physical assignments.
+- Preserve existing checkpoints and legacy migration behavior; never replace an established checkpoint with the latest job merely because the scanner encounters an error.
+- Distinguish pre-tracking jobs from recoverable or ambiguous jobs within the tracking period. Preserve unresolved records and provide an explicit recovery path rather than silently discarding them.
+- Deduplicate repeated warnings while retaining meaningful state changes and retrying recoverable failures.
+- Test clean installation with old history, a first valid multi-tool print, repeated scans, restart, equal end timestamps, missing G-code, incomplete assignments, assignment changes during printing, interrupted jobs, history-window gaps and failed registry writes.
+- Verify that historical baseline hours, nozzle and extruder lifetime, and independent maintenance records are preserved; confirm that live estimates are not credited twice.
+
+This is proposed work, not an implemented fix. The existing automated test results below do not establish coverage of this defect.
+
+### Spoolman connection test discrepancy (P1)
+
+On the same clean installation, Save URL, Orca network approval and Verify URL enabled normal spool retrieval and synchronization. Test Connection continued to report that the host required plugin reactivation and network approval, even after restarting Orca Slicer. Investigate the diagnostic path versus the normal retrieval path; the underlying cause has not been established. Do not weaken or bypass Orca's permission checks. Add regression coverage for approved and unapproved hosts, URL verification, restart and genuine connection failures.
+
+### Maintenance and input follow-up
+
+`FFZSync/extruders.py` uses a 90-day history window for automatic fan interval calculations. Insufficient coverage can prevent automatic calculation; the proposed commissioning-date and historical lifetime fallback remains unimplemented. In the clean setup test, 274.95 printer hours were distributed across four extruders as 68.7375 hours each, while the initial Feed Motor Gear usage since service remained zero. Preserve the distinction between historical lifetime, tracked usage and service baselines. Pressing Enter in the initial extruder setup saves immediately; future UI changes should make that behavior explicit and regression-test dependent calculations.
 
 ## 10. Obtain the Source Code
 
@@ -718,6 +775,10 @@ Recommended test scenarios include:
 - Expanded diagnostics.
 - Different supported channel counts.
 
+### December 2, 2026 — Creator 5 Pro clean-install validation
+
+The diag.17 hardware session confirmed local WHL installation and activation, initial network permission approval, component setup without Spoolman, subsequent Spoolman URL verification, manual synchronization, Auto Apply after a spool change, and Spool Quick Edit updating the remaining weight in Spoolman. Physical nozzle assignment and independent nozzle tip cleaning service registration were also exercised. Two four-tool prints confirmed usage registration after the history checkpoint workaround described in section 9; the second required no manual intervention. The false Spoolman Test Connection failure, initial gear baseline defect and insufficient fan history remain unresolved. These results do not validate other printer models or every interrupted-print recovery scenario.
+
 Clearly distinguish actual hardware testing from automated or simulated testing.
 
 ## 21. Release Checklist
@@ -757,7 +818,7 @@ The final version built by the original author was:
 
 The planned diag.18 improvements were not completed.
 
-Future developers should review the documented maintenance baseline issues, printer lifetime limitations and additional hardware compatibility requirements.
+Future developers should first address the P0 history checkpoint initialization defect, then review the documented maintenance baseline issues, printer lifetime limitations, Spoolman connection test discrepancy and additional hardware compatibility requirements. See the [Development Roadmap](ROADMAP.md) for suggested priorities.
 
 See [KNOWN_ISSUES.md](../KNOWN_ISSUES.md) for details.
 

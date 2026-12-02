@@ -21,11 +21,13 @@ Please read the [Known Issues and Limitations](../KNOWN_ISSUES.md) before instal
 | Orca Slicer | Version 2.5.0 or newer with Python plugin support |
 | Zmod | Compatible version with the required printer interfaces |
 | Moonraker | Accessible from the computer running Orca Slicer |
-| Spoolman | Version 0.27.0 or newer for filament synchronization |
+| Spoolman | Version 0.27.1 or newer for filament synchronization; optional for component-only operation |
 
 The primary development and testing environment was Windows with Orca Slicer 2.5.3.
 
 The exact minimum compatible Zmod version has not been fully established.
+
+Spoolman 0.27.1 or newer is required for custom filament type support. Spoolman is not required for physical component management alone.
 
 Zmod's native AFC integration is used for compatible filament synchronization configurations. The older AFC Lite implementation is not a mandatory requirement.
 
@@ -62,6 +64,8 @@ Verify that:
 - Moonraker is accessible over your local network.
 - Orca Slicer has Python plugin support.
 - Spoolman is installed and accessible if filament synchronization is required.
+If filament synchronization is required, also verify that:
+
 - Filament spools are correctly registered in Spoolman.
 - AFC lanes contain the correct spool assignments.
 - Suitable filament presets are available in Orca Slicer.
@@ -123,6 +127,24 @@ Do not extract or rename the WHL file before installation.
 
 The exact appearance and terminology of the plugin manager may vary between Orca Slicer versions.
 
+### Installation screenshots
+
+![Install local plugin](images/install-local-plugin.png)
+
+*Select the local plugin installation option.*
+
+![Select WHL package](images/install-select-wheel.png)
+
+*Select the downloaded WHL package without extracting it.*
+
+![Installed plugin](images/plugin-installed.png)
+
+*FFZ Sync installed but not yet activated.*
+
+![Activated plugin](images/plugin-activated.png)
+
+*FFZ Sync activated in Orca Slicer.*
+
 ### Printer-specific Activation
 
 Where supported by Orca Slicer, activate FFZ Sync only for compatible printer profiles.
@@ -144,13 +166,21 @@ Only approve requests for addresses that you recognize and intend to use.
 
 FFZ Sync does not bypass Orca Slicer's permission system.
 
+![First activation permission request](images/plugin-permissions-first-start.png)
+
+*Review the permissions requested during first activation. The exact addresses and permissions depend on your configuration.*
+
 If printer access is not granted automatically, use **Request Printer Access** where available.
 
 If Spoolman permission verification fails, use the available verification controls or reactivate the plugin if required.
 
 ## 7. Configure Spoolman
 
+If you only intend to use component tracking and maintenance management, you may leave Spoolman unconfigured and proceed to section 11.
+
 Open the FFZ Sync settings or initial setup screen.
+
+![Settings before Spoolman configuration](images/settings-no-spoolman.png)
 
 Enter the base URL of your Spoolman server.
 
@@ -167,18 +197,30 @@ Do not append individual API endpoints such as `/api/v1/spool`.
 1. Enter the Spoolman server URL.
 2. Click **Save URL**.
 3. Approve the Orca Slicer network permission request if displayed.
-4. Click **Verify URL** if requested.
-5. Confirm that FFZ Sync can retrieve spool information.
+4. After approval, click **Verify URL** when it replaces Save URL.
+5. Confirm that Active Filament Channels appear and that FFZ Sync retrieves the correct spool information.
 
 A temporary Spoolman outage does not necessarily mean that the saved configuration is incorrect.
+
+![Spoolman network permission request](images/spoolman-permission-request.png)
+
+![Verify Spoolman URL](images/spoolman-verify-url.png)
+
+![Completed Spoolman setup](images/spoolman-setup-complete.png)
+
+### Known Test Connection defect
+
+In the tested diag.17 installation, **Test Connection** continued to report `Connection failed: Spoolman host requires plugin reactivation and network approval` even after successful URL verification, spool retrieval and an Orca Slicer restart. Test Connection is not required to complete the setup. Verify actual spool retrieval and synchronization instead. Do not dismiss a connection error if spool retrieval also fails.
+
+![False Test Connection error](images/spoolman-test-connection-failed.png)
+
+See [Known Issues](../KNOWN_ISSUES.md) for details.
 
 ### Experimental Operation Without Spoolman
 
 Spoolman is required for filament synchronization.
 
-Experimental Nozzle Manager-only operation may be available without Spoolman, provided that Moonraker remains accessible.
-
-Operation without Spoolman and operation on single-tool printers without AFC data have not been fully hardware-validated.
+Component management without Spoolman was verified on the Creator 5 Pro during a clean diag.17 installation. Moonraker must remain accessible. Filament synchronization is unavailable until Spoolman is configured. Single-tool operation without AFC data remains experimental and requires additional hardware testing.
 
 ## 8. Verify Printer and AFC Connectivity
 
@@ -227,6 +269,8 @@ Unknown materials must not silently fall back to PLA.
 
 Mixed filament channels are intentionally protected from automatic replacement.
 
+FFZ Sync displays spool colors retrieved from Spoolman, but cannot change Orca Slicer filament channel colors automatically. The current Orca Slicer plugin API does not expose this operation. This is an external API limitation, not a FFZ Sync synchronization defect. Adjust the channel colors manually in Orca Slicer when necessary.
+
 ## 10. Enable Auto Apply
 
 Once manual synchronization has been verified, Auto Apply can be enabled.
@@ -236,6 +280,8 @@ Auto Apply monitors filament information and applies supported preset changes au
 The polling interval can be configured in FFZ Sync settings.
 
 Enabling Auto Apply establishes a synchronization baseline. It should not be treated as a replacement for the initial manual synchronization.
+
+Auto Apply is disabled by default on a clean installation. Enabling it does not immediately reconcile existing filament selections; use **Sync All Channels** for that purpose. Subsequent filament identity changes can trigger automatic synchronization.
 
 The Sync on Printer Profile Change option can also reconcile filament presets when the selected Orca Slicer printer profile changes, provided that Auto Apply is enabled.
 
@@ -276,6 +322,14 @@ Whenever a nozzle is moved, replaced, removed or reinstalled, update its assignm
 
 The recorded lifetime belongs to the physical nozzle, not simply its current tool position.
 
+![Physical nozzle assignment](images/nozzle-assignment-complete.png)
+
+### Important: initial history tracking in diag.17
+
+On a clean installation with existing Moonraker print history, an older job without valid historical nozzle assignments can block subsequent usage registration. The warning `nozzle_history_scan_blocked` with reason `no_assignment_coverage_or_unsupported_gcode` may repeat even after all current nozzles have been assigned.
+
+Live estimates may still work while permanent registration is blocked. A manually initialized per-printer history checkpoint resolved this issue in testing, allowing two subsequent job registrations and a restart without duplicate credit. See [Known Issues](../KNOWN_ISSUES.md) for the workaround and its precautions. Do not blindly advance a checkpoint: doing so can skip legitimate unrecorded usage. Back up the complete data directory before any manual registry edits.
+
 ## 12. Configure Extruder Tracking
 
 Open the Extruder Manager or the corresponding Maintenance Manager view.
@@ -287,6 +341,8 @@ Moonraker history may not contain the printer's complete lifetime.
 If the printer's native Device Info provides a more complete total, this information can be useful when establishing historical operating-hour estimates.
 
 Do not assume that every extruder has operated for the printer's entire recorded print time.
+
+During the tested initial setup, the printer lifetime of 274.95 hours was distributed equally across four installed extruders, giving 68.7375 hours each. This is an initial estimate, not measured historical usage for each extruder. Use known individual lifetime values where available.
 
 ### Decimal Operating Hours
 
@@ -301,9 +357,13 @@ Decimal input accepts commas and periods.
 
 Entering `274.57` does not mean 274 hours and 57 minutes.
 
+**Important:** Pressing Enter in the initial extruder setup can immediately save the entered values. Review the total, number of installed extruders and resulting estimates before confirming.
+
 ### Known Maintenance Limitations
 
 The initial Feed Motor Gear maintenance baseline and automatic fan maintenance interval calculations have known limitations in diag.17.
+
+The initial feed gear service baseline is set to the entered extruder lifetime, so the service counter starts at zero rather than reflecting earlier usage. Automatic fan intervals require at least 90 days of Moonraker history; manual interval configuration is available. A configurable printer commissioning date is not implemented in this release.
 
 Review [Known Issues and Limitations](../KNOWN_ISSUES.md) before relying on these maintenance calculations.
 
@@ -412,6 +472,8 @@ Deleting this directory may permanently remove recorded operating hours, compone
 - Use the available URL verification controls.
 - Review diagnostic logs.
 
+If **Verify URL** succeeds and actual spool information is retrieved, a failing **Test Connection** alone may be the known false error described in section 7.
+
 ### Incorrect Number of Filament Channels
 
 - Verify the selected Orca Slicer printer profile.
@@ -436,6 +498,8 @@ Deleting this directory may permanently remove recorded operating hours, compone
 - Check decimal input values.
 - Consider whether historical G-code or Moonraker records are missing.
 - Review the known limitations of G-code-based usage estimation.
+
+If repeated `nozzle_history_scan_blocked` warnings prevent new jobs from being recorded, consult the history initialization workaround in [Known Issues](../KNOWN_ISSUES.md). Do not reset component lifetimes or delete the registry to clear this warning.
 
 ### Maintenance Information Appears Incorrect
 

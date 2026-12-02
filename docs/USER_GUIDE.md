@@ -23,6 +23,8 @@ For installation instructions, see the [Installation Guide](INSTALLATION.md).
 
 For current limitations, see [Known Issues](../KNOWN_ISSUES.md).
 
+Spoolman 0.27.1 or newer is required for filament synchronization, including custom filament types. Spoolman is optional for component management and Moonraker-based tracking. Operation without Spoolman was tested on the Creator 5 Pro; single-tool configurations without AFC remain experimental.
+
 ## 2. FFZ Sync Control Panel
 
 The main control panel provides access to filament information, synchronization controls, component management and diagnostic information.
@@ -55,11 +57,25 @@ The corresponding AFC lanes are normally identified as E0, E1, E2 and E3.
 
 Always verify that the displayed spool assignments correspond to the physically installed spools.
 
+**Paired to** identifies the matched target preset, not necessarily the preset currently selected in Orca Slicer.
+
+### Filament Channel Colors
+
+FFZ Sync displays spool colors retrieved from Spoolman. The current Orca Slicer plugin API does not expose a way to independently change the channel color swatches. This is an external Orca API limitation, not a FFZ Sync defect. Adjust the colors manually in Orca Slicer when necessary.
+
 ## 3. Spoolman Integration
 
 Spoolman provides information about registered filament spools.
 
 FFZ Sync retrieves spool information using the spool IDs reported by the printer's AFC interface.
+
+### Connecting Spoolman
+
+Enter the server base URL in Settings, click **Save URL**, approve the recognized host in Orca Slicer, and click **Verify URL** when displayed. Successful verification populates the filament channels.
+
+![Verified Spoolman setup](images/spoolman-setup-complete.png)
+
+In diag.17, **Test Connection** can incorrectly report that reactivation and network approval are required even after successful verification and actual spool retrieval. Restarting Orca did not resolve this in testing. Use actual spool retrieval and synchronization results to assess connectivity; see [Known Issues](../KNOWN_ISSUES.md).
 
 ### Remaining Filament
 
@@ -92,9 +108,19 @@ Incorrect spool assignments can result in incorrect filament information and con
 
 ### Edit Spool
 
-The Edit Spool control provides quick access to the corresponding spool in Spoolman.
+The Edit Spool control opens Spool Quick Edit for the assigned spool. It allows correction of remaining weight in grams directly in Spoolman; it does not edit the filament name or material.
 
-Use this function when you need to review or correct spool information.
+![Spool Quick Edit](images/spool-quick-edit.png)
+
+Enter the measured remaining filament weight and click **Save Changes**, or cancel to leave the value unchanged.
+
+In the Creator 5 Pro test, spool #28 was changed from 293.36 g to 290 g. FFZ displayed 290.0 g and 29.0%, and Spoolman reflected the same change. The original weight was restored after testing.
+
+![Before weight correction](images/spool-quick-edit-before.png)
+
+![After weight correction](images/spool-quick-edit-after.png)
+
+![Updated weight in Spoolman](images/spool-quick-edit-after-spoolman.png)
 
 ## 4. Manual Filament Synchronization
 
@@ -115,13 +141,23 @@ Channels without a suitable matching preset may be skipped.
 
 Always verify the selected presets before slicing or printing.
 
+### Verified Manual Synchronization Example
+
+With Auto Apply disabled, S3 was manually changed to Generic PLA in Orca. FFZ continued to show Generic PLA-Wood as its matched target. Clicking **Sync All Channels** restored Generic PLA-Wood on S3 without changing the other channels.
+
+![Before manual synchronization](images/manual-sync-before-orca.png)
+
+![After manual synchronization](images/manual-sync-after-orca.png)
+
+![Successful synchronization in FFZ](images/manual-sync-after-panel.png)
+
 ## 5. Automatic Filament Synchronization
 
 ### Auto Apply
 
 Auto Apply monitors filament information and automatically applies appropriate filament preset changes.
 
-When enabled, FFZ Sync establishes a baseline and monitors subsequent changes.
+Auto Apply is disabled by default. When enabled, FFZ Sync establishes a baseline and monitors subsequent filament identity changes. Enabling it does not automatically reconcile existing selections; use **Sync All Channels** first. Startup baseline initialization may also be observe-only.
 
 The automatic polling interval can be configured in Settings.
 
@@ -130,6 +166,16 @@ The automatic polling interval can be configured in Settings.
 Enable Auto Apply only after confirming that manual synchronization works correctly.
 
 If you are creating, renaming or testing filament presets, temporarily disabling Auto Apply may make troubleshooting easier.
+
+### Verified Auto Apply Example
+
+![Auto Apply enabled](images/auto-apply-enabled.png)
+
+During testing, changing the S4 spool assignment in Fluidd to eSUN PLA-HS Red automatically selected the matching Orca preset without changing the other channels.
+
+![Automatic synchronization in FFZ](images/auto-apply-after-panel.png)
+
+![Updated Orca preset](images/auto-apply-after-orca.png)
 
 ### Sync on Printer Profile Change
 
@@ -225,6 +271,8 @@ For example:
 
 These names are examples only.
 
+Enter the existing lifetime using the Hours and Minutes fields and add the nozzle to the registry. A newly added nozzle is not automatically assigned to a physical tool.
+
 ### Assigning Nozzles
 
 Assign each installed physical nozzle to its actual tool position.
@@ -239,6 +287,8 @@ For example:
 | S4 | Nozzle D |
 
 Correct assignments are essential for meaningful usage tracking.
+
+![Completed physical nozzle assignment](images/nozzle-assignment-complete.png)
 
 ### Moving a Nozzle
 
@@ -267,9 +317,11 @@ Its previously recorded lifetime should remain associated with that nozzle.
 
 ### Edit Nozzle
 
-The Edit Nozzle control provides quick access to the relevant nozzle configuration.
+The Edit Nozzle control opens a quick-edit dialog for the assigned physical nozzle.
 
-Use it to review or correct physical nozzle information.
+![Nozzle Quick Edit](images/nozzle-quick-edit.png)
+
+Review the name, diameter, hours and minutes. The stored precise lifetime is preserved unless the Hours or Minutes fields are edited. Use **Save Changes** to confirm or **Cancel** to discard changes.
 
 ### Important Limitation
 
@@ -316,6 +368,41 @@ During active printing, FFZ Sync may display provisional nozzle usage estimates.
 These estimates can change as the print progresses.
 
 Live estimates are not final confirmed usage records and may differ from the final recorded values.
+
+### Live Nozzle and Extruder Tracking — Verified Example
+
+Both nozzle and extruder views display provisional additional usage during printing (for example, `(+1m)`). This is not yet credited lifetime.
+
+![Four-color test model](images/4-color-test-print.png)
+
+![Main panel during printing](images/main-panel-during-print.png)
+
+![Live nozzle usage](images/nozzle-hours-during-print.png)
+
+![Live extruder usage](images/extruder-hours-during-print.png)
+
+The initial test screenshots may show historical scan warnings caused by the known first-installation checkpoint issue. Live tracking continued to work despite that blockage.
+
+After applying the documented workaround, two identical four-color jobs (0000A1 and 0000A2) were registered. The second job was registered automatically, and its final estimates matched its provisional estimates exactly:
+
+| Tool | Estimated hours per job | Extrusion moves |
+|---|---:|---:|
+| S1 | 0.018199 | 673 |
+| S2 | 0.029568 | 799 |
+| S3 | 0.020006 | 692 |
+| S4 | 0.018300 | 642 |
+
+These are matching G-code estimates, not validation against measured physical operating time. A restart between the jobs produced no new registration of the first job.
+
+![Main panel after successful registration](images/main-panel-after-print-fixed.png)
+
+![Nozzle lifetime after both prints](images/nozzle-hours-after-print-fixed.png)
+
+![Extruder lifetime after both prints](images/extruder-hours-after-print-fixed.png)
+
+### First-installation History Blockage
+
+Older jobs without valid assignment coverage can block later jobs in diag.17. Repeated `nozzle_history_scan_blocked` warnings may appear even after all current nozzles are assigned. See [Known Issues](../KNOWN_ISSUES.md) for the verified checkpoint workaround. Do not blindly skip historical jobs on an existing installation, as uncredited usage may be lost.
 
 ### Interrupted and Cancelled Prints
 
@@ -372,6 +459,10 @@ Use this information as a reference when estimating historical extruder usage.
 Where a total estimate is distributed between extruders, review the individual values before accepting them.
 
 The distribution is an estimate, not a reconstruction of actual historical extruder activity.
+
+In the clean-install test, Moonraker reported about 66h29m, whereas the native printer counter reported 274h57m. Entering 274.95 hours and distributing this equally across four installed extruders produced 68.7375 hours per extruder. Equal distribution is only an initial estimate; use known individual lifetimes when available.
+
+**Important:** Pressing Enter in the initial extruder setup can save the values immediately. Review all values before pressing Enter or confirming setup.
 
 ### Decimal Input
 
@@ -457,6 +548,12 @@ Actual nozzle wear depends on several factors, including:
 
 A nozzle may require replacement before its configured maintenance interval has been reached.
 
+### Cold Pull and Nozzle Tip Cleaning
+
+The tested cold-pull reminder used a 400-hour guideline. Nozzle tip cleaning was disabled by default (interval zero); a 50-hour interval was enabled for demonstration only, not as a universal recommendation.
+
+In the test, a nozzle with 10h30m lifetime had 39h30m remaining before its first 50-hour tip-cleaning reminder. Recording the completed tip cleaning reset that task to zero hours since service and preserved the 10h30m lifetime and the separate cold-pull baseline. Service history records the time and lifetime at service.
+
 ## 12. Extruder Component Maintenance
 
 The Maintenance Manager includes maintenance information for extruder-related components.
@@ -485,7 +582,7 @@ The automatic interval calculation uses average daily printer usage.
 | 5 to less than 10 hours | 6 months |
 | 10 hours or more | 3 months |
 
-In diag.17, automatic calculation depends on sufficient usable Moonraker history.
+In diag.17, automatic calculation requires at least 90 days of usable Moonraker history. The clean-install test did not meet this requirement; automatic intervals were unavailable.
 
 A configurable printer commissioning date has not yet been implemented.
 
@@ -540,6 +637,14 @@ Save changes using the relevant controls.
 
 After changing important settings, verify that the expected configuration has been retained.
 
+### Display and Diagnostic Options
+
+![Settings without Spoolman](images/settings-no-spoolman.png)
+
+The tested defaults were a 15-second refresh interval, WARN & ERROR logging, and checkpoint retention of 30 days and 100 files. Spoolman-dependent controls become available after successful setup, including the low-stock threshold (20% in the test), filament color indicator size (32 px), and filament channel layout.
+
+The nozzle layout can be stretched to use the full available width. The compact layout is approximately 440 px wide and wraps on narrow panels. Layout changes are saved when applied. Verbose Live Nozzle Diagnostics, Show Orca API Diagnostic and Start Diagnostics & Logs collapsed are available options.
+
 ## 14. Diagnostics & Logs
 
 The Diagnostics & Logs section helps investigate communication, synchronization and usage tracking problems.
@@ -576,6 +681,10 @@ FFZ Sync provides configurable logging levels.
 Use ALL EVENTS when investigating a reproducible problem.
 
 For ordinary daily operation, a less verbose logging level may be preferable.
+
+![Diagnostic log level selection](images/diagnostics-log-level.png)
+
+WARN & ERROR is the tested default. Verbose live diagnostics are a separate option; absence of live-estimate log entries alone does not establish that live tracking is inactive.
 
 ### Clear Log
 
@@ -621,7 +730,7 @@ Review their contents before sharing them publicly.
 
 1. Verify that the correct Orca Slicer printer profile is selected.
 2. Verify the physical filament spools.
-3. Verify the AFC and Spoolman assignments.
+3. Verify the AFC and Spoolman assignments when using filament synchronization.
 4. Verify the selected Orca Slicer filament presets.
 5. Verify physical nozzle assignments.
 6. Review any relevant maintenance warnings.
@@ -683,7 +792,9 @@ The WHL installation package does not contain your accumulated personal tracking
 | Incorrect filament preset | Check manufacturer, material and available Orca presets |
 | Mixed channel not updated | Verify whether mixed-channel protection applies |
 | Auto Apply not working | Check settings, connectivity and diagnostic logs |
-| Missing nozzle hours | Check assignment history, G-code availability and checkpoints |
+| Missing nozzle hours | Check assignment history, G-code availability and checkpoints; see the first-installation history blockage in Known Issues |
+| Test Connection reports missing approval despite working spool retrieval | Known diag.17 false failure; verify actual spool retrieval and synchronization |
+| Orca channel colors differ from FFZ | Adjust Orca colors manually; the plugin API does not expose independent color changes |
 | Incorrect extruder lifetime | Review historical estimates and manual input |
 | Fan interval unavailable | Check available Moonraker history and manual interval options |
 | Incorrect Feed Motor Gear status | Review the known initial baseline issue |
