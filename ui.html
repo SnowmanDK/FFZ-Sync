@@ -1,0 +1,2098 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>FFZ Sync Control Panel v__PLUGIN_VERSION__</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: #1e1e1e;
+            color: #e0e0e0;
+            margin: 0;
+            padding: 15px;
+            font-size: 13px;
+        }
+        h2 {
+            color: #ffffff;
+            margin-top: 0;
+            border-bottom: 1px solid #333;
+            padding-bottom: 8px;
+            font-size: 18px;
+        }
+        .meta-box {
+            display: flex;
+            justify-content: space-between;
+            background: #252526;
+            padding: 8px 12px;
+            border-radius: 4px;
+            margin-bottom: 15px;
+            border: 1px solid #333;
+        }
+        .status-badge {
+            font-weight: bold;
+            padding: 2px 6px;
+            border-radius: 3px;
+            text-transform: uppercase;
+            font-size: 11px;
+        }
+        .Connected { background: #1e4620; color: #a5d6a7; }
+        .Initializing, .Connecting { background: #3a3a3a; color: #cccccc; }
+        .Connection.Failed { background: #4d1c1c; color: #ef9a9a; }
+        .No.Active.Printer { background: #4d381c; color: #ffe082; }
+        .Error { background: #4d1c1c; color: #ef9a9a; }
+        
+        .section-title {
+            font-size: 14px;
+            font-weight: bold;
+            color: #ff6b00;
+            margin: 15px 0 8px 0;
+        }
+        .config-footer {
+            margin-top: 20px;
+            padding-top: 12px;
+            border-top: 1px solid #333;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+        input[type="number"],input[data-decimal-input] {
+            background: #2d2d2d;
+            border: 1px solid #555;
+            color: #fff;
+            padding: 4px 8px;
+            border-radius: 3px;
+            width: 50px;
+            text-align: center;
+        }
+        .btn {
+            background: #ff6b00;
+            color: #fff;
+            border: none;
+            padding: 5px 12px;
+            border-radius: 3px;
+            cursor: pointer;
+            font-weight: bold;
+        }
+        .btn:hover { background: #e05e00; }
+        .slots-empty { max-width:680px; box-sizing:border-box; padding:16px; margin:8px 0 14px;
+            background:#303030; border:1px solid #555; border-left:4px solid #f5c56b;
+            border-radius:8px; color:#ddd; overflow-wrap:anywhere; }
+        .slots-empty strong { display:block; color:#f5c56b; margin-bottom:6px; }
+        .slots-empty p { margin:0; font-size:12px; line-height:1.5; }
+        .slot-card {
+            display: flex;
+            flex-direction: column;
+            min-height: 104px;
+            box-sizing: border-box;
+            background: #303030;
+            border: 1px solid #494949;
+            box-shadow: 0 2px 7px rgba(0, 0, 0, 0.16);
+            margin: 8px 0;
+            padding: 14px;
+            border-radius: 9px;
+            min-width: 0;
+            transition: background-color 120ms ease, border-color 120ms ease;
+        }
+        .slot-card:hover {
+            background: #353535;
+            border-color: #5b5b5b;
+        }
+        .slot-main { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+        .slot-main > div:first-child { min-width:0; overflow-wrap:anywhere; }
+        .slot-text { min-width:0; overflow-wrap:anywhere; }
+        .slot-color-row { display:flex; align-items:center; gap:12px; margin-top:8px; }
+        .slot-quick-actions { margin-left:auto; display:flex; gap:5px; flex:0 0 auto; }
+        .slot-quick-actions button { padding:4px 7px; font-size:11px; white-space:nowrap; }
+        @media(max-width:480px) { .slot-quick-actions button { padding:4px; font-size:10px; } }
+        .slot-color-indicator { width:var(--ffzsync-color-size, 32px); height:var(--ffzsync-color-size, 32px); flex:0 0 auto; box-sizing:border-box; border:1px solid rgba(255,255,255,.75); border-radius:50%; }
+        .stock-meter { margin-top:auto; padding-top:13px; flex-shrink:0; }
+        .stock-track { height:11px; background:#1d1d1d; border:1px solid #555; border-radius:8px; overflow:hidden; }
+        .stock-fill { height:100%; border-radius:7px; transition:width 180ms ease; }
+        .stock-scale { display:flex; justify-content:space-between; color:#aaa; font-size:10px; margin-top:3px; }
+
+        [hidden] { display:none !important; }
+        .sync-diagnostics-row {display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start;} .sync-diagnostics-row > details {flex: 4 1 420px;min-width:0;} #filament-sync-section {flex:1 1 240px;min-width:0;margin:12px 0;}
+        .sync-controls { display:flex; flex-wrap:wrap; gap:12px; margin-bottom:6px; }
+        .sync-control { flex:1 1 270px; min-width:0; box-sizing:border-box; padding:12px; background:#333; border:1px solid #555; border-radius:5px; }
+        @media(max-width:600px) { .sync-control { flex-basis:100%; } }
+        /* Responsive settings and diagnostics layouts. */
+        .settings-grid { display:block; margin-top:12px; }
+        .settings-row + .settings-row { margin-top:14px; }
+        .settings-row { display:grid; grid-template-columns:repeat(var(--settings-cols),minmax(0,1fr)); gap:14px; min-width:0; align-items:stretch; }
+        @media(max-width:650px) { .settings-row { grid-template-columns:1fr; } }
+        .settings-card { background:#303030; border:1px solid #494949; border-radius:8px; padding:14px; min-width:0; }
+        .settings-card .section-title { margin:0 0 12px; }
+        .settings-card input[type="range"] { display:block; width:100%; max-width:100%; min-width:0; box-sizing:border-box; margin-left:0; margin-right:0; }
+        .settings-card input[type="url"] { box-sizing:border-box; width:100%; min-width:0; padding:7px; color:white; background:#252525; border:1px solid #555; border-radius:4px; }
+        .settings-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+        .settings-card .config-footer { margin:0; padding:0; border:0; display:block; }
+        .settings-card .config-footer .btn { margin-top:12px; }
+        .diagnostics-grid { display:flex; gap:0; margin-top:12px; align-items:flex-start; min-width:0; }
+        .diagnostics-grid > .diagnostic-panel { flex:1 1 0; min-width:0; }
+        .diagnostics-grid.api-hidden > .diagnostic-panel:first-child { flex:1 1 100%; }
+        .diagnostics-grid.api-hidden > #api-diagnostic-panel, .diagnostics-grid.api-hidden > #diagnostics-divider { display:none; }
+        #diagnostics-divider { flex:0 0 14px; cursor:col-resize; touch-action:none; user-select:none; align-self:stretch; display:flex; justify-content:center; align-items:center; }
+        #diagnostics-divider::after { content:""; display:block; height:55px; width:4px; background:#f97316; border-radius:5px; }
+        #diagnostics-divider:focus-visible { outline:2px solid #f97316; }
+        .diagnostic-panel { background:#303030; border:1px solid #494949; border-radius:8px; padding:12px; min-width:0; }
+        .diagnostic-panel summary { cursor:pointer; color:#f5c56b; }
+        .diagnostic-text { display:block; box-sizing:border-box; width:100%; height:300px; resize:vertical; background:#171717; color:#ddd; border:1px solid #555; padding:8px; font:11px monospace; white-space:pre; overflow:auto; }
+        @media(max-width:750px) { .diagnostics-grid { flex-direction:column; gap:12px; } .diagnostics-grid > .diagnostic-panel { width:100%; box-sizing:border-box; flex:1 1 auto !important; } #diagnostics-divider { display:none !important; } }
+        /* Setup mode is presentation-only: existing polling and backend remain intact. */
+        body.setup-mode > :not(h2):not(#first-time-setup):not(script) { display:none !important; }
+        #first-time-setup { display:none; max-width:520px; margin:32px auto 0; padding:24px; background:#303030; border:1px solid #555; border-radius:10px; }
+        body.setup-mode #first-time-setup { display:block; }
+        #first-time-setup .settings-card { background:transparent; border:0; padding:0; }
+        #first-time-setup h3 { color:#ff8c20; margin:0 0 12px; }
+        #first-time-setup p { font-size:13px; color:#bbb; line-height:1.5; }
+        .nozzle-modal-backdrop { position:fixed; inset:0; background:rgba(0,0,0,.72); z-index:9999; display:flex; align-items:center; justify-content:center; padding:16px; box-sizing:border-box; }
+        .nozzle-modal-backdrop[hidden] { display:none; }
+        .nozzle-modal { background:#292929; border:1px solid #626262; border-radius:9px; width:min(480px,100%); max-height:calc(100vh - 32px); overflow:auto; padding:20px; box-sizing:border-box; box-shadow:0 12px 40px #0009; }
+        .nozzle-modal label { display:flex; flex-direction:column; gap:5px; min-width:0; font-size:12px; }
+        .nozzle-modal input { box-sizing:border-box; width:100%; background:#1d1d1d; border:1px solid #666; color:#fff; border-radius:4px; padding:8px; font-size:13px; text-align:left; }
+        .nozzle-modal input:focus { outline:2px solid #ff6b00; outline-offset:1px; }
+        .nozzle-modal .nozzle-edit-row { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+        .nozzle-modal .nozzle-edit-actions { display:flex; justify-content:flex-end; gap:9px; margin-top:16px; }
+        .nozzle-modal .nozzle-edit-cancel { background:#555; }
+    #ffz-brand {display:none;color:inherit;opacity:.38;text-align:center;align-items:center;justify-content:center;flex:1 1 auto;min-height:0;padding:8px 4px;box-sizing:border-box;}
+        #filament-sync-section {display:flex;flex-direction:column;align-self:stretch;}
+        #filament-sync-section > .sync-control {flex:0 0 auto;}
+        .maintenance-tabs {display:flex;gap:8px;margin:12px 0;}
+        .maintenance-tabs button[aria-pressed="true"] {outline:2px solid currentColor;outline-offset:2px;}
+        .maintenance-overview {display:grid;gap:8px;margin-top:12px;min-width:0;}
+        .maintenance-group {min-width:0;border:1px solid #666;border-radius:5px;padding:8px;}
+        .maintenance-group > summary {cursor:pointer;font-weight:bold;}
+        .maintenance-count {float:right;font-weight:normal;opacity:.8;}
+        .maintenance-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:8px;margin-top:8px;}
+        .maintenance-item {border:1px solid #666;border-radius:5px;padding:8px;min-width:0;overflow-wrap:anywhere;display:flex;flex-direction:column;gap:5px;}
+        .maintenance-line {display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 12px;min-width:0;}
+        .maintenance-heading {color:var(--ffz-maintenance-heading,#F5D98B);}
+        .maintenance-name {flex:1 1 160px;min-width:0;}
+        .maintenance-slot {margin-left:auto;white-space:nowrap;}
+        .service-task {border-top:1px solid var(--ffz-border,#666);padding-top:6px;display:grid;gap:5px;}
+        .maintenance-slots {display:flex;flex-wrap:wrap;gap:8px 14px;}
+        .maintenance-item input[type=text] {width:140px;}
+        #maintenance-extruders label[hidden] {display:none;}
+        .service-track {height:5px;border-radius:5px;background:var(--ffz-track,#555);overflow:hidden;}
+        .service-fill {height:100%;border-radius:5px;background:#45ae80;}
+        .service-fill.warning {background:#ffbf47;} .service-fill.due {background:#ef5350;}
+        .service-scale {font-size:11px;} .service-guide {display:inline-flex;white-space:nowrap;color:#8ab9f0;} body.ffz-light .service-guide {color:#185a9d;}
+        .maintenance-item progress {width:100%;height:7px;accent-color:#e88b31;}
+        .maintenance-item progress.service-due {accent-color:#d94b45;}
+        .maintenance-item input {width:64px;max-width:100%;box-sizing:border-box;}
+        .maintenance-item button {margin:0;}
+        .maintenance-item .service-controls {display:flex;flex-wrap:wrap;align-items:center;gap:5px;}
+        .maintenance-item .service-controls label {display:flex;flex-wrap:wrap;align-items:center;gap:4px;}
+        .maintenance-item [data-service-record] {margin-left:auto;}
+        .maintenance-item .service-footer {display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 8px;}
+        .maintenance-item .service-footer details {flex:1 1 100px;min-width:0;}
+        .maintenance-item .service-status {margin-left:auto;text-align:right;}
+        .sync-diagnostics-row:has(>details[open]):not(.stacked) #ffz-brand {display:flex;}
+        @media(max-width:750px){#ffz-brand{display:none!important;}}
+    
+        body.ffz-light {background:#fff;color:#222;--ffz-border:#bbb;--ffz-track:#dedede;--ffz-maintenance-heading:#85621D;}
+        body.ffz-light h2 {color:#222;border-color:#ccc;}
+        body.ffz-light :is(.meta-box,.slot-card,.sync-control,.settings-card,.diagnostic-panel,.nozzle-modal,.slots-empty,#first-time-setup) {background:#f4f4f4;border-color:#bbb;color:#222;}
+        body.ffz-light :is(input:not([type=checkbox]):not([type=range]),select,textarea,.diagnostic-text) {background:#fff!important;color:#222!important;border-color:#aaa!important;}
+        body.ffz-light .stock-track {background:#ddd;border-color:#bbb;}
+        body.ffz-light .stock-scale,body.ffz-light [style*="color:#aaa"],body.ffz-light [style*="color:#bbb"] {color:#555!important;}
+        body.ffz-light summary,body.ffz-light .slots-empty strong {color:#805000!important;}
+        body.ffz-light .section-title,body.ffz-light [style*="color:#ff6b00"] {color:#a94600!important;}
+        body.ffz-light [style*="color:#81c784"] {color:#216c39!important;}
+        body.ffz-light [style*="color:#ffbe5c"] {color:#855000!important;}
+        body.ffz-light [style*="color: rgb(129, 199, 132)"],body.ffz-light [style*="color: rgb(139, 220, 166)"] {color:#216c39!important;}
+        body.ffz-light [style*="color: rgb(255, 153, 153)"] {color:#a72929!important;}
+        body.ffz-light [style*="color: rgb(245, 197, 107)"] {color:#805000!important;}
+        body.ffz-light .btn {background:#F2D8BF;color:#111111;}
+        body.ffz-light .btn:hover:not(:disabled) {background:#E8C5A5;}
+        body.ffz-light .btn:active:not(:disabled) {background:#DEB48D;}
+        body.ffz-light .btn:disabled {opacity:.55;cursor:default;}
+        .service-guide-actions {display:inline-flex;flex-wrap:wrap;align-items:center;gap:5px;}
+        .service-guide-actions .btn {font-size:11px;padding:3px 6px;}
+</style>
+</head>
+<body>
+
+    <h2>FFZ Sync Control Panel v__PLUGIN_VERSION__</h2>
+
+    <section id="first-time-setup" aria-label="First-time setup">
+        <h3>Optional Spoolman connection</h3>
+        <p>Enter your Spoolman server URL to enable filament synchronization. Approve Orca's network permission request, then click Verify URL if prompted.</p>
+        <div id="setup-spoolman-card"></div>
+        <p>Nozzle Manager is available without Spoolman.</p>
+    </section>
+
+    <div class="meta-box">
+        <div>Status: <span id="status-badge" class="status-badge __STATUS_CLASS__">__STATUS_TEXT__</span></div>
+        <div>Updated: <b id="last-update" style="color: #ff6b00;">__LAST_UPDATE__</b></div>
+    </div>
+
+    <div id="error-box">__ERROR_BOX__</div>
+
+    <div id="printer-access-controls" style="display:none;padding:10px;margin:10px 0;border:1px solid #a87531;border-radius:5px;">
+        <button class="btn" type="button" id="request-printer-access" onclick="requestPrinterAccess()">Request Printer Access</button>
+        <div id="printer-access-result" role="status" style="font-size:12px;margin-top:8px;color:#f5c56b;">Experimental: requests one connection to the selected printer. Orca may show a permission prompt.</div>
+    </div>
+    <div class="section-title" id="channel-section-title">Active Filament Channels</div>
+    <div id="slots-container" aria-live="polite">
+        __SLOTS_HTML__
+    </div>
+
+    <details id="maintenance-manager" style="margin:12px 0;padding:10px;border:1px solid #555;border-radius:5px;">
+      <summary style="cursor:pointer;color:#f5c56b;font-weight:bold;">Maintenance Manager</summary>
+      <div class="maintenance-tabs" role="group" aria-label="Component type">
+        <button class="btn" id="maintenance-nozzles-tab" type="button" aria-pressed="true" onclick="selectMaintenanceTab('nozzles')">Nozzles</button>
+        <button class="btn" id="maintenance-extruders-tab" type="button" aria-pressed="false" onclick="selectMaintenanceTab('extruders')">Extruders</button>
+      </div>
+      <div id="maintenance-nozzles">            <section class="settings-card">
+                <div class="section-title">Nozzle Manager</div>
+                <div style="font-size:11px;color:#aaa;margin-bottom:8px;">Manage physical nozzles here. Select the mounted nozzle from the top-right corner of each filament channel. Completed single- and multi-tool prints are estimated from G-code after nozzle assignment; cancelled and failed jobs use the last documented G-code prefix. Estimates are not exact measurements.</div>
+                <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:end;">
+                    <label style="flex:1 1 95px;min-width:85px;font-size:11px;">Name
+                        <input id="nozzle-name" type="text" maxlength="40" placeholder="Nozzle name" style="width:100%;box-sizing:border-box;background:#252525;color:white;border:1px solid #555;padding:7px;">
+                    </label>
+                    <label style="flex:0 0 70px;font-size:11px;">Diameter
+                        <input id="nozzle-diameter" type="text" inputmode="decimal" data-decimal-input min="0.1" max="2" step="0.05" value="0.25" title="Diameter (mm)" style="width:100%;box-sizing:border-box;background:#252525;color:white;border:1px solid #555;padding:7px;">
+                    </label>
+                    <label style="flex:0 0 68px;font-size:11px;">Hours
+                        <input id="nozzle-hours" type="number" min="0" step="1" value="0" title="Initial whole hours; no lifetime cap" style="width:100%;box-sizing:border-box;background:#252525;color:white;border:1px solid #555;padding:7px;">
+                    </label>
+                    <label style="flex:0 0 48px;font-size:11px;">Min
+                        <input id="nozzle-minutes" type="number" min="0" max="59" step="1" value="0" title="Initial minutes (0–59)" style="width:100%;box-sizing:border-box;background:#252525;color:white;border:1px solid #555;padding:7px;">
+                    </label>
+                    <button class="btn" type="button" onclick="addNozzle()">Add</button>
+                </div>
+                <div id="nozzle-registry-details" style="margin-top:12px;">
+                    <div style="font-weight:600;">Nozzle Registry (<span id="nozzle-registry-count">0</span>)</div>
+                    <div id="nozzle-registry-list" style="margin-top:8px;"></div>
+                </div>
+                <div id="nozzle-registry-status" role="status" style="font-size:11px;color:#aaa;margin-top:8px;"></div>
+            </section>
+<div id="maintenance-overview" class="maintenance-overview"></div></div>
+      <div id="maintenance-extruders" hidden><div id="extruder-activity"></div>
+        <div id="extruder-message" role="status"></div>
+        <div id="extruder-content"></div></div>
+    </details>
+    <details id="ffzsync-settings" style="margin:12px 0; padding:10px; border:1px solid #555; border-radius:5px;">
+        <summary style="cursor:pointer; color:#f5c56b; font-weight:bold;">Settings</summary>
+        <div class="settings-grid">
+            <section class="settings-card"><div class="section-title">Auto Apply</div>
+            <label><input type="checkbox" id="auto-apply" __AUTO_APPLY_CHECKED__ onchange="toggleAutoApply()"> Auto Apply</label>
+            <div style="font-size:11px;color:#aaa;margin-top:6px;">Automatically synchronize filament presets when filament identity changes. Use Sync All Channels to synchronize existing selections.</div>
+            <div id="auto-apply-status" role="status"></div></section>
+            <section class="settings-card spoolman-dependent" hidden>
+                <div class="section-title">Printer Profile Changes</div>
+                <label><input type="checkbox" id="profile-change-sync-input" onchange="toggleProfileChangeSync()"> Sync on Printer Profile Change</label>
+                <div style="font-size:11px;color:#aaa;margin-top:7px;">On by default. After an Orca printer preset change, restore filament presets once the channels are ready. Only runs while Auto Apply is enabled. Physical nozzle replacements cannot be detected.</div>
+                <div id="profile-change-sync-status" role="status" style="font-size:12px;margin-top:7px;"></div>
+            </section>
+            <section class="settings-card">
+                <div class="section-title">Spoolman</div>
+                <label for="spoolman-url">Spoolman Server URL</label>
+                <div style="margin-top:7px;"><input type="url" id="spoolman-url" value="__SPOOLMAN_URL__" placeholder="http://192.168.1.2:7912"></div>
+                <div class="settings-actions">
+                    <button class="btn" type="button" id="save-spoolman-url" onclick="saveSpoolmanUrl()">Save URL</button>
+                    <button class="btn" type="button" onclick="testSpoolmanUrl()">Test Connection</button>
+                </div>
+                <div id="spoolman-status" role="status" style="font-size:12px; margin-top:9px; color:#aaa;">Editable at any time. Saved across plugin upgrades. Saving a new URL requests permission immediately. If Orca cannot approve it during this session, reactivate the plugin.</div>
+            </section>
+            <section class="settings-card">
+                <div class="section-title">Refresh Interval</div>
+                <div class="config-footer">
+                    <div><label for="interval-input">Refresh Interval (sec): </label><input type="number" id="interval-input" value="__INTERVAL_VAL__" min="5" max="300"></div>
+                    <button class="btn" type="button" onclick="saveInterval()">Save Interval</button>
+                </div>
+                <div id="interval-status" role="status" style="font-size:12px; margin-top:9px; color:#aaa;"></div>
+            </section>
+            <section class="settings-card spoolman-dependent" hidden>
+                <div class="section-title">Low-stock Warning Threshold</div>
+                <label for="low-stock-input">Low-stock warning threshold (%)</label>
+                <div style="margin-top:7px;"><input id="low-stock-input" type="number" min="0" max="100" step="1" style="width:70px;"></div>
+                <div class="settings-actions"><button class="btn" type="button" onclick="saveLowStockThreshold()">Save Threshold</button></div>
+                <div id="low-stock-status" style="font-size:11px; color:#aaa; margin-top:9px;">0% warns only when empty. Weight and percentage come from Spoolman; missing values are shown as unknown.</div>
+            </section>
+            <section class="settings-card spoolman-dependent" hidden>
+                <div class="section-title">Filament Color Indicator</div>
+                <label for="color-size-input">Indicator diameter: <output id="color-size-value">32 px</output></label>
+                <div style="margin-top:10px;"><input id="color-size-input" type="range" min="16" max="48" step="2" value="32" oninput="previewColorIndicatorSize()"></div>
+                <div style="display:flex;justify-content:space-between;color:#aaa;font-size:11px;"><span>16 px</span><span>48 px</span></div>
+                <div class="settings-actions"><button class="btn" type="button" onclick="saveColorIndicatorSize()">Save Size</button></div>
+                <div id="color-size-status" role="status" style="font-size:11px;color:#aaa;margin-top:9px;">Preview updates immediately. Save to keep it after restart.</div>
+            </section>
+            <section class="settings-card">
+                <div class="section-title" id="channel-layout-title">Filament Channel Layout</div>
+                <label><input id="stretch-channels-input" type="checkbox" onchange="previewStretchChannels()"> Stretch to use full width</label>
+                <div style="font-size:11px;color:#aaa;margin-top:8px;">Off: compact cards (max 440 px). On: expand cards to fill available width. Cards still wrap on narrow windows.</div>
+                <div class="settings-actions"><button class="btn" type="button" onclick="saveStretchChannels()">Save Layout</button></div>
+                <div id="stretch-channels-status" role="status" style="font-size:11px;color:#aaa;margin-top:9px;">Preview updates immediately. Save to keep it after restart.</div>
+            </section>
+            <section class="settings-card">
+                <div class="section-title">Diagnostics Display</div>
+                <label>Log Level <select id="log-level"><option>ALL EVENTS</option><option>WARN &amp; ERROR</option><option>ERROR ONLY</option></select></label>
+                <div style="margin:10px 0;color:#aaa;font-size:11px;">Checkpoint retention</div>
+                <label>Days <input id="checkpoint-days" type="number" min="1" max="100000" style="width:65px;"></label>
+                <label>Files <input id="checkpoint-count" type="number" min="1" max="100000" style="width:65px;"></label>
+                <button class="btn" onclick="cleanupNow()">Clean Up Now</button><div id="cleanup-status" role="status"></div>
+                <label style="display:block;margin-bottom:12px;"><input id="verbose-live-nozzle" type="checkbox"> Verbose Live Nozzle Diagnostics</label>
+                <label><input id="show-api-diagnostic-input" type="checkbox" onchange="saveApiDiagnosticVisibility()"> Show Orca API Diagnostic</label>
+                <div style="font-size:11px;color:#aaa;margin-top:8px;">Off by default: Debug Log uses full width. When visible, drag the divider to resize. Divider position is not saved.</div>
+                <div id="show-api-diagnostic-status" role="status" style="font-size:11px;color:#aaa;margin-top:8px;"></div>
+                <label style="display:block;margin-top:14px;"><input id="diagnostics-start-collapsed-input" type="checkbox" onchange="saveDiagnosticsStartCollapsed()"> Start Diagnostics &amp; Logs collapsed</label>
+                <div style="font-size:11px;color:#aaa;margin-top:8px;">When enabled, the entire Diagnostics &amp; Logs section starts collapsed when FFZ Sync opens. You can still expand it manually.</div>
+                <div id="diagnostics-start-collapsed-status" role="status" style="font-size:11px;color:#aaa;margin-top:8px;"></div>
+            </section>
+        </div>
+    </details>
+
+    <div class="sync-diagnostics-row"><div id="filament-sync-section">        <div class="sync-control">
+            <button class="btn" type="button" id="sync-now" onclick="syncNow()">Sync All Channels</button>
+            <span id="spoolman-connection-indicator" role="status" style="font-size:12px;margin-left:10px;color:#aaa;">Spoolman: Checking</span>
+            <div id="sync-ui-status" role="status" style="font-size:12px;color:#aaa;margin-top:8px;">Compares Spoolman filament identities (linked by AFC spool IDs) with Orca presets.</div>
+<div id="sync-auto-state" style="font-size:12px;color:#aaa;margin-top:8px;"></div></div>
+<div id="ffz-brand" aria-hidden="true"><svg viewBox="0 0 240 135" width="100%" style="max-width:240px"><g fill="currentColor"><path d="M20 12H82L77 25H39L34 38H68L63 51H29L20 75H0Z M94 12H156L151 25H113L108 38H142L137 51H103L94 75H74Z M168 12H240L235 25L177 62H222L217 75H145L150 62L208 25H163Z"/><text x="120" y="104" text-anchor="middle" font-size="29" font-weight="700" letter-spacing="3">Sync</text><text x="120" y="126" text-anchor="middle" font-size="13" letter-spacing="3">FLASH FORGE ZMOD</text></g></svg></div></div>
+    <details id="diagnostics-logs-details" style="margin:12px 0; padding:10px; border:1px solid #555; border-radius:5px;" open>
+        <summary style="cursor:pointer; color:#f5c56b; font-weight:bold;">Diagnostics &amp; Logs</summary>
+        <div class="diagnostics-grid api-hidden" id="diagnostics-grid">
+            <details class="diagnostic-panel" open>
+                <summary>FFZ Sync Debug Log (latest 100 events)</summary>
+                <div class="settings-actions">
+                    <button class="btn" type="button" id="pause-log-btn" onclick="toggleDebugLogPause()">Pause Log</button>
+                    <button class="btn" type="button" onclick="selectDebugLog()">Select All</button>
+                    <button class="btn" type="button" onclick="refreshDebugLog(true)">Refresh Log</button>
+                    <button class="btn" type="button" id="clear-log-btn" onclick="clearDebugLog()">Clear Log</button>
+                </div>
+                <div id="debug-log-status" style="font-size:11px; color:#aaa; margin:6px 0;"></div>
+                <textarea id="debug-log" readonly spellcheck="false" class="diagnostic-text">Loading...</textarea>
+                <details style="margin-top:8px;"><summary>Last apply result (raw)</summary>
+                    <pre id="last-apply-result" style="white-space:pre-wrap; overflow-wrap:anywhere; font-size:11px;">__APPLY_RESULT__</pre>
+                </details>
+            </details>
+            <div id="diagnostics-divider" role="separator" tabindex="0" aria-label="Resize Debug Log and Orca API panels" aria-orientation="vertical"></div>
+            <details class="diagnostic-panel" id="api-diagnostic-panel">
+                <summary>Orca preset API diagnostic (read-only)</summary>
+                <p style="font-size:12px;">Automatically collected when this panel opens. Close and reopen to refresh. Read-only: no Orca filament presets are changed.</p>
+                <div class="settings-actions"><button class="btn" type="button" onclick="selectApiDiagnostic()">Select All</button> <button class="btn" type="button" onclick="refreshDiagnostic(this)">Refresh Diagnostic</button></div>
+                <div id="api-diagnostic-status" role="status" style="font-size:11px; color:#aaa; margin:6px 0;"></div>
+                <textarea id="api-diagnostic" class="diagnostic-text" readonly spellcheck="false">__PRESET_DIAGNOSTIC__</textarea>
+            </details>
+        </div>
+    </details>
+
+
+
+    </div>
+    <div id="spool-edit-modal" class="nozzle-modal-backdrop" hidden>
+      <section class="nozzle-modal" role="dialog" aria-modal="true" aria-labelledby="spool-edit-title">
+        <h2 id="spool-edit-title">Edit Spool</h2>
+        <form id="spool-edit-form" style="display:flex;flex-direction:column;gap:13px;">
+          <div id="spool-edit-identity" style="font-size:12px;color:#bbb;"></div>
+          <label>Remaining weight (g)<input id="spool-edit-weight" type="text" inputmode="decimal" data-decimal-input min="0" step="0.01" required></label>
+          <div style="font-size:11px;color:#aaa;">Updates this spool's remaining weight in Spoolman. Filament names and materials are shared definitions and are not changed here.</div>
+          <div id="spool-edit-error" role="alert" style="color:#ff9b83;font-size:12px;"></div>
+          <div class="nozzle-edit-actions"><button id="spool-edit-cancel" class="btn nozzle-edit-cancel" type="button">Cancel</button><button id="spool-edit-save" class="btn" type="submit">Save Changes</button></div>
+        </form>
+      </section>
+    </div>
+    <div id="nozzle-edit-modal" class="nozzle-modal-backdrop" hidden>
+    <section class="nozzle-modal" role="dialog" aria-modal="true" aria-labelledby="nozzle-edit-title">
+        <h2 id="nozzle-edit-title">Edit Nozzle</h2>
+        <form id="nozzle-edit-form" style="display:flex;flex-direction:column;gap:13px;">
+            <label>Name (max. 40 characters)<input id="nozzle-edit-name" type="text" maxlength="40" required></label>
+            <label>Diameter (mm)<input id="nozzle-edit-diameter" type="text" inputmode="decimal" data-decimal-input min="0.1" max="2" step="any" required></label>
+            <div class="nozzle-edit-row">
+                <label>Hours<input id="nozzle-edit-hours" type="number" min="0" step="1" required></label>
+                <label>Minutes (0–59)<input id="nozzle-edit-minutes" type="number" min="0" max="59" step="1" required></label>
+            </div>
+            <div id="nozzle-edit-exact-time" style="color:#aaa;font-size:11px;"></div>
+            <div id="nozzle-edit-error" role="alert" style="color:#ff9b83;font-size:12px;"></div>
+            <div class="nozzle-edit-actions">
+                <button id="nozzle-edit-cancel" class="btn nozzle-edit-cancel" type="button">Cancel</button>
+                <button id="nozzle-edit-save" class="btn" type="submit">Save Changes</button>
+            </div>
+        </form>
+    </section>
+</div>
+<script>
+        const PRINTER_IP = "__PRINTER_IP__";
+        const APPLY_STATUS_PORT = Number("__APPLY_STATUS_PORT__");
+        const SETTINGS_TOKEN = "__SETTINGS_TOKEN__";
+        const DECLARED_HTTP_HOSTS = __DECLARED_HTTP_HOSTS__;
+        const approvedHostsThisSession = new Set(DECLARED_HTTP_HOSTS);
+        const attemptedPrinterHosts = new Set();
+        const verifiedPrinterHosts = new Set();
+        function spoolmanHostGranted(url) {
+            if (!url) return true;
+            try {
+                const parsed = new URL(url);
+                return approvedHostsThisSession.has(parsed.protocol + "//" + parsed.hostname);
+            } catch (_) { return false; }
+        }
+        // UI-only state: permission approval can complete after the first audited
+        // request returns. Never mistake a saved URL for an approved host.
+        let pendingSpoolmanVerificationUrl = "";
+        function updateSpoolmanSaveLabel() {
+            const input = document.getElementById("spoolman-url");
+            const button = document.getElementById("save-spoolman-url");
+            const url = input.value.trim().replace(/\/+$/, "");
+            button.textContent = url && url === pendingSpoolmanVerificationUrl &&
+                !spoolmanHostGranted(url) ? "Verify URL" : "Save URL";
+        }
+        document.getElementById("spoolman-url").addEventListener("input", updateSpoolmanSaveLabel);
+        // Move the *same* Spoolman controls into the onboarding view, rather than
+        // duplicating inputs or changing the existing settings and permission flow.
+        const spoolmanCard = document.getElementById("spoolman-url").closest(".settings-card");
+        const spoolmanCardHome = document.createComment("Spoolman settings home");
+        spoolmanCard.parentNode.insertBefore(spoolmanCardHome, spoolmanCard);
+        function setFirstTimeSetupMode(show) {
+            const setupHost = document.getElementById("setup-spoolman-card");
+            if (show) {
+                if (spoolmanCard.parentNode !== setupHost) setupHost.appendChild(spoolmanCard);
+            } else if (spoolmanCard.parentNode === setupHost) {
+                spoolmanCardHome.parentNode.insertBefore(spoolmanCard, spoolmanCardHome.nextSibling);
+            }
+            document.body.classList.toggle("setup-mode", show);
+        }
+        let diagnosticSplitRatio = 50; // Ephemeral UI state, never persisted.
+        function updateDiagnosticsLayout() {
+            const grid = document.getElementById("diagnostics-grid");
+            const visible = document.getElementById("show-api-diagnostic-input").checked;
+            grid.classList.toggle("api-hidden", !visible);
+            const log = grid.querySelector(".diagnostic-panel:first-child");
+            const api = document.getElementById("api-diagnostic-panel");
+            if (visible) {
+                api.open = true;
+                log.style.flex = `0 0 calc(${diagnosticSplitRatio}% - 7px)`;
+                api.style.flex = "1 1 0";
+            } else {
+                log.style.flex = "1 1 100%";
+                api.style.flex = "";
+            }
+        }
+        async function saveApiDiagnosticVisibility() {
+            const checkbox = document.getElementById("show-api-diagnostic-input");
+            const status = document.getElementById("show-api-diagnostic-status");
+            const old = pluginConfig.show_api_diagnostic === true;
+            updateDiagnosticsLayout();
+            try {
+                await savePluginSettings({show_api_diagnostic:checkbox.checked});
+                status.textContent = "Diagnostic visibility saved.";
+            } catch (err) {
+                checkbox.checked = old;
+                updateDiagnosticsLayout();
+                status.textContent = "Could not save: " + String(err);
+            }
+        }
+        async function saveDiagnosticsStartCollapsed() {
+            const checkbox = document.getElementById("diagnostics-start-collapsed-input");
+            const status = document.getElementById("diagnostics-start-collapsed-status");
+            const old = pluginConfig.diagnostics_start_collapsed === true;
+            try {
+                await savePluginSettings({diagnostics_start_collapsed:checkbox.checked});
+                status.textContent = "Diagnostics startup preference saved (applies next time panel opens).";
+            } catch (err) {
+                checkbox.checked = old;
+                status.textContent = "Could not save: " + String(err);
+            }
+        }
+        function initDiagnosticSplitter() {
+            const handle = document.getElementById("diagnostics-divider");
+            const grid = document.getElementById("diagnostics-grid");
+            let dragging = false;
+            handle.addEventListener("pointerdown", e => {
+                if (grid.classList.contains("api-hidden")) return;
+                dragging = true;
+                handle.setPointerCapture(e.pointerId);
+                e.preventDefault();
+            });
+            handle.addEventListener("pointermove", e => {
+                if (!dragging) return;
+                const rect = grid.getBoundingClientRect();
+                diagnosticSplitRatio = Math.max(20, Math.min(80, (e.clientX - rect.left) / rect.width * 100));
+                updateDiagnosticsLayout();
+            });
+            handle.addEventListener("pointerup", () => dragging = false);
+            handle.addEventListener("pointercancel", () => dragging = false);
+            handle.addEventListener("keydown", e => {
+                if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+                diagnosticSplitRatio = Math.max(20, Math.min(80, diagnosticSplitRatio + (e.key === "ArrowRight" ? 5 : -5)));
+                updateDiagnosticsLayout();
+                e.preventDefault();
+            });
+        }
+        initDiagnosticSplitter();
+        async function requestPrinterAccess() {
+            const btn = document.getElementById("request-printer-access");
+            const result = document.getElementById("printer-access-result");
+            btn.disabled = true;
+            result.textContent = "Checking printer access and connection...";
+            try {
+                const response = await fetch(`http://127.0.0.1:${APPLY_STATUS_PORT}/request-printer-access`, {
+                    method:"POST", mode:"cors", headers:{"X-FFZSync-Token":SETTINGS_TOKEN}
+                });
+                const data = await response.json();
+                result.textContent = data.message || data.error || "No result";
+                btn.textContent = data.ok ? "Request Printer Access" : "Verify Printer Access";
+                if (data.ok) {
+                    if (data.host) verifiedPrinterHosts.add(String(data.host));
+                    // Invalidate a cached permission warning immediately after an audited
+                    // approval. Do not wait for a later status poll to replace the card.
+                    const existing = document.getElementById("slots-container");
+                    if (existing && !existing.querySelector(".slot-card")) {
+                        existing.innerHTML = '<div class="slots-empty" role="status"><strong>Connecting to printer</strong><p>Printer access approved. Checking Moonraker connection...</p></div>';
+                        lastRenderedSlotsHtml = existing.innerHTML;
+                    }
+                    showConnectionStatus("Connecting", true);
+                    await fetchLiveKlipperData();
+                    // The backend is woken immediately; a network timeout may still take a few seconds.
+                }
+            } catch (err) { result.textContent = "Permission probe failed: " + String(err); }
+            finally { btn.disabled = false; }
+        }
+        let latestLaneStatus = null;
+        let lastRenderedSlotsHtml = null;
+        let lastPrinterSignature = null;
+        let lastApplyResultSignature = null;
+        let hideHistoricalApplyResult = false;
+        let syncReady = false;
+        let syncAvailabilityWarning = false;
+        let previousSyncMessage = null;
+        function emptyChannelsMessage(status) {
+            const state = String(status.status || "");
+            const count = Number(status.orca_slot_count || 0);
+            if (state === "Initializing")
+                return ["Initializing FFZ Sync", "Waiting for Orca to finish loading the active printer profile."];
+            if (state === "Connecting")
+                return ["Connecting to printer", "Waiting for the active printer connection to become available."];
+            if (state === "Printer Permission Required")
+                return ["Printer access required", "Orca has not confirmed access to " +
+                    (status.printer_ip ? status.printer_ip + ":7125" : "the selected printer") +
+                    ". Verify the address before approving Orca's permission request. Click Request Printer Access, then Verify Printer Access if prompted."];
+            if (state === "No Active Printer")
+                return ["No active printer available", "Select an Orca printer profile with a valid print_host to display its AFC channels."];
+            if (state === "Printer Changed")
+                return ["Printer changed", "Waiting for the selected printer's AFC data. Previous printer channels are hidden for safety."];
+            if (state === "Connection Failed" || state === "API Error")
+                return ["Unable to connect to printer", "AFC data could not be retrieved from the active printer. Check its connection and Moonraker service."];
+            if (state === "Connected")
+                return ["No AFC filament channels detected", "The active printer reports no usable AFC lanes" + (count ? ` (Orca has ${count} filament slot${count === 1 ? "" : "s"}).` : ".")];
+            return ["Loading filament channels", "Waiting for AFC information from the active Orca printer."];
+        }
+        function updateSyncAvailability(status) {
+            const configured = Boolean(pluginConfig.spoolman_url);
+            const available = configured && status.spoolman_connection === "Connected" && spoolmanHostGranted(pluginConfig.spoolman_url);
+            document.getElementById("sync-auto-state").textContent = "Auto Apply: " + (pluginConfig.auto_apply_enabled ? "On" : "Off");
+            document.querySelectorAll(".spoolman-dependent").forEach(el => el.hidden = !available);
+            document.getElementById("channel-layout-title").textContent = configured ? "Filament Channel Layout" : "Nozzle Slots Layout";
+            const slots = status.mapped_slots || {};
+            const laneCount = Number(status.afc_lane_count || 0);
+            const orcaCount = Number(status.physical_slot_count || 0);
+            syncReady = Boolean(pluginConfig.spoolman_url) && spoolmanHostGranted(pluginConfig.spoolman_url) &&
+                status.spoolman_connection === "Connected" && status.status === "Connected" &&
+                status.channel_mapping_status === "Matched by index" &&
+                laneCount > 0 && laneCount === orcaCount &&
+                Object.keys(slots).filter(k => /^E\d+$/.test(k)).length === laneCount;
+            const button = document.getElementById("sync-now");
+            const autoApplyControl = document.getElementById("auto-apply");
+            autoApplyControl.disabled = !pluginConfig.spoolman_url;
+            autoApplyControl.title = !pluginConfig.spoolman_url ? "Requires Spoolman" : "";
+            button.textContent = "Sync All Channels";
+            button.disabled = !syncReady || Boolean(pendingSyncRequest);
+            if (!syncReady && !pendingSyncRequest) {
+                const output = document.getElementById("sync-ui-status");
+                if (!syncAvailabilityWarning) previousSyncMessage = [output.textContent, output.style.color];
+                syncAvailabilityWarning = true;
+                output.textContent = !pluginConfig.spoolman_url ?
+                    "Nozzle Manager only: configure Spoolman in Settings to enable filament synchronization." :
+                    "Synchronization unavailable until Spoolman and the active printer are connected and Orca/AFC channel counts match.";
+                output.style.color = "#f5c56b";
+            } else if (syncReady && syncAvailabilityWarning) {
+                const output = document.getElementById("sync-ui-status");
+                const message = previousSyncMessage || ["Ready to synchronize filament channels.", "#aaa"];
+                output.textContent = message[0];
+                output.style.color = message[1];
+                syncAvailabilityWarning = false;
+                previousSyncMessage = null;
+            }
+        }
+        let pollingInterval = parseInt("__INTERVAL_VAL__") || 15;
+        let pollTimer = null;
+        let laneStatusBusy = false;
+        
+        const slotsContainer = document.getElementById("slots-container");
+        const statusBadge = document.getElementById("status-badge");
+        // Visual-only grace period. Backend status and safety decisions remain immediate.
+        const DISCONNECT_GRACE_MS = 3000;
+        let visibleConnectionStatus = String(statusBadge.textContent || "").trim();
+        let disconnectGraceTimer = null;
+        let disconnectGraceSequence = 0;
+        function paintConnectionBadge(state) {
+            visibleConnectionStatus = state;
+            statusBadge.textContent = state || "Unknown";
+            statusBadge.className = "status-badge " +
+                (["Connected", "Initializing", "Connecting"].includes(state) ? state : "Error");
+        }
+        function showConnectionStatus(state, immediate = false) {
+            const next = String(state || "Unknown");
+            // An explicit backend failure is authoritative, never keep a green badge.
+            // Grace is reserved for a transient loss of the *local* status service.
+            const isTransientFailure = next === "Local Status Unavailable" || next === "Error";
+            if (!immediate && visibleConnectionStatus === "Connected" && isTransientFailure) {
+                if (disconnectGraceTimer !== null) return;
+                const sequence = ++disconnectGraceSequence;
+                disconnectGraceTimer = setTimeout(async () => {
+                    disconnectGraceTimer = null;
+                    // Check again after the grace period, independently of refresh interval.
+                    try {
+                        const response = await fetch(
+                            `http://127.0.0.1:${APPLY_STATUS_PORT}/lane-status?t=${Date.now()}`,
+                            {cache:"no-store", mode:"cors"});
+                        if (!response.ok) throw new Error("HTTP " + response.status);
+                        const fresh = await response.json();
+                        if (sequence !== disconnectGraceSequence) return;
+                        const freshState = String(fresh.status || "Unknown");
+                        paintConnectionBadge(freshState);
+                    } catch (err) {
+                        if (sequence === disconnectGraceSequence) paintConnectionBadge(next);
+                    }
+                }, DISCONNECT_GRACE_MS);
+                return;
+            }
+            ++disconnectGraceSequence;
+            if (disconnectGraceTimer !== null) {
+                clearTimeout(disconnectGraceTimer);
+                disconnectGraceTimer = null;
+            }
+            paintConnectionBadge(next);
+        }
+
+        const lastUpdateLabel = document.getElementById("last-update");
+        const errorBox = document.getElementById("error-box");
+
+        const DEFAULT_FILAMENT_MAPPING = {
+            "PLA-WOOD": "Generic PLA-Wood",
+            "PLA": "Generic PLA @Orca",
+            "PETG": "Generic PETG @Orca",
+            "ABS": "Generic ABS @Orca",
+            "TPU": "Generic TPU @Orca",
+            "ASA": "Generic ASA @Orca"
+        };
+
+        // Physical nozzle inventory is persisted separately from filament settings.
+        let nozzleRegistry = {nozzles:[], assignments:{}};
+        let lastNozzleRegistrySignature = null;
+        let maintenancePrinterName = "";
+        // Central registry of model-specific maintenance guide URLs.
+        const MAINTENANCE_GUIDES = Object.freeze({
+            creator5: Object.freeze({
+                cold_pull: "https://wiki.flashforge.com/en/creator-series/creator-5-series/maintenance/nozzle-cold-pull-cleaning",
+                feed_gear: "https://wiki.flashforge.com/en/creator-series/creator-5-series/maintenance/feed-motor-gear-debris-cleaning",
+                cooling_fan: "https://wiki.flashforge.com/en/creator-series/creator-5-series/maintenance/cooling-fan-dust-cleaning",
+                heatsink_fan: "https://wiki.flashforge.com/en/creator-series/creator-5-series/maintenance/heatsink-fan-dust-cleaning"
+            })
+        });
+        function maintenanceGuideUrl(printerName, task) {
+            const model = /creator[ _-]*5(?![0-9])/i.test(printerName) ? "creator5" : "";
+            return MAINTENANCE_GUIDES[model]?.[task] || "";
+        }
+        async function refreshNozzles() {
+            if (!APPLY_STATUS_PORT) return;
+            try {
+                const response = await fetch(`http://127.0.0.1:${APPLY_STATUS_PORT}/nozzles`, {cache:"no-store"});
+                if (!response.ok) throw new Error("Nozzle registry unavailable");
+                const freshRegistry = await response.json();
+                // The UI polls once per second; do not replace card DOM or edit controls
+                // when the nozzle registry has not actually changed.
+                const freshSignature = JSON.stringify(freshRegistry);
+                if (freshSignature !== lastNozzleRegistrySignature) {
+                    nozzleRegistry = freshRegistry;
+                    lastNozzleRegistrySignature = freshSignature;
+                    renderNozzleRegistry();
+                    // Slot HTML comparison below detects changed nozzle labels/options.
+                }
+                renderMaintenanceOverview();
+                // A previous network error is stale after a successful fetch.
+                const status = document.getElementById("nozzle-registry-status");
+                if (status && status.dataset.fetchError === "1") { status.textContent = ""; delete status.dataset.fetchError; }
+            } catch (err) {
+                const status = document.getElementById("nozzle-registry-status");
+                status.textContent = String(err.message || err);
+                status.dataset.fetchError = "1";
+            }
+        }
+        async function nozzleAction(payload) {
+            try {
+                const response = await fetch(`http://127.0.0.1:${APPLY_STATUS_PORT}/nozzles`, {
+                    method:"POST", mode:"cors", cache:"no-store",
+                    headers:{"Content-Type":"application/json","X-FFZSync-Token":SETTINGS_TOKEN},
+                    body:JSON.stringify(payload)
+                });
+                const result = await response.json();
+                if (!response.ok || !result.ok) throw new Error(result.error || "Save failed");
+                nozzleRegistry = result.registry;
+                lastNozzleRegistrySignature = JSON.stringify(nozzleRegistry);
+                renderNozzleRegistry();
+                // A changed registry will produce different slot HTML on next poll.
+                const status = document.getElementById("nozzle-registry-status");
+                status.textContent = "Nozzle data saved.";
+                delete status.dataset.fetchError;
+                return true;
+            } catch (err) {
+                document.getElementById("nozzle-registry-status").textContent = String(err.message || err);
+                return false;
+            }
+        }
+        function nozzleTimeText(value) {
+            const totalMinutes = Math.max(0, Math.round(Number(value || 0) * 60));
+            return `${Math.floor(totalMinutes / 60)}h${String(totalMinutes % 60).padStart(2, "0")}m`;
+        }
+        function readNozzleTime(hoursId, minutesId) {
+            const hours = Number(document.getElementById(hoursId).value);
+            const minutes = Number(document.getElementById(minutesId).value);
+            if (!Number.isSafeInteger(hours) || hours < 0 || !Number.isInteger(minutes) || minutes < 0 || minutes > 59)
+                throw new Error("Hours must be a non-negative whole number; minutes must be 0–59.");
+            return hours + minutes / 60;
+        }
+        async function addNozzle() {
+            const name = document.getElementById("nozzle-name").value.trim();
+            if (!name || name.length > 40) { document.getElementById("nozzle-registry-status").textContent = "Nozzle name must be 1–40 characters."; return; }
+            const diameterField = document.getElementById("nozzle-diameter");
+            const diameter = decimalValue(diameterField);
+            let hours;
+            try { hours = readNozzleTime("nozzle-hours", "nozzle-minutes"); }
+            catch (err) { document.getElementById("nozzle-registry-status").textContent = err.message; return; }
+            if (await nozzleAction({action:"add",name,diameter,hours}))
+                document.getElementById("nozzle-name").value = "";
+        }
+        let nozzleEditOriginal = null;
+        let nozzleEditTimeTouched = false;
+        function closeNozzleEditor() {
+            document.getElementById("nozzle-edit-modal").hidden = true;
+            nozzleEditOriginal = null;
+            nozzleEditTimeTouched = false;
+        }
+        function editNozzle(id) {
+            const nozzle = (nozzleRegistry.nozzles || []).find(n => n.id === id);
+            if (!nozzle) return;
+            nozzleEditOriginal = {id:nozzle.id, hours:Number(nozzle.hours)};
+            nozzleEditTimeTouched = false;
+            const totalMinutes = Math.max(0, Math.round(Number(nozzle.hours) * 60));
+            document.getElementById("nozzle-edit-name").value = nozzle.name;
+            document.getElementById("nozzle-edit-diameter").value = nozzle.diameter;
+            document.getElementById("nozzle-edit-hours").value = Math.floor(totalMinutes / 60);
+            document.getElementById("nozzle-edit-minutes").value = totalMinutes % 60;
+            document.getElementById("nozzle-edit-exact-time").textContent = `Stored precisely: ${Number(nozzle.hours).toFixed(4)} h. Unchanged unless you edit Hours or Minutes.`;
+            document.getElementById("nozzle-edit-error").textContent = "";
+            document.getElementById("nozzle-edit-modal").hidden = false;
+            document.getElementById("nozzle-edit-name").focus();
+        }
+        async function saveNozzleEditor(event) {
+            event.preventDefault();
+            if (!nozzleEditOriginal) return;
+            const error = document.getElementById("nozzle-edit-error");
+            const name = document.getElementById("nozzle-edit-name").value.trim();
+            const diameterText = document.getElementById("nozzle-edit-diameter").value.trim();
+            const diameter = parseDecimalInput(diameterText);
+            const hoursText = document.getElementById("nozzle-edit-hours").value.trim();
+            const minutesText = document.getElementById("nozzle-edit-minutes").value.trim();
+            const hours = Number(hoursText), minutes = Number(minutesText);
+            if (!name || name.length > 40) { error.textContent = "Nozzle name must be 1–40 characters."; return; }
+            if (!diameterText || !Number.isFinite(diameter) || diameter < 0.1 || diameter > 2) { error.textContent = "Diameter must be 0.1–2.0 mm."; return; }
+            if (!hoursText || !minutesText || !Number.isSafeInteger(hours) || hours < 0 || !Number.isInteger(minutes) || minutes < 0 || minutes > 59) {
+                error.textContent = "Hours must be a non-negative whole number; minutes must be 0–59."; return;
+            }
+            const preciseHours = nozzleEditTimeTouched ? hours + minutes / 60 : nozzleEditOriginal.hours;
+            const button = document.getElementById("nozzle-edit-save");
+            button.disabled = true;
+            try {
+                const ok = await nozzleAction({action:"edit",id:nozzleEditOriginal.id,name,diameter,hours:preciseHours});
+                if (ok) closeNozzleEditor();
+                else error.textContent = document.getElementById("nozzle-registry-status").textContent || "Could not save nozzle.";
+            } finally { button.disabled = false; }
+        }
+        document.getElementById("nozzle-edit-hours").addEventListener("input", () => { nozzleEditTimeTouched = true; });
+        document.getElementById("nozzle-edit-minutes").addEventListener("input", () => { nozzleEditTimeTouched = true; });
+        document.getElementById("nozzle-edit-form").addEventListener("submit", saveNozzleEditor);
+        document.getElementById("nozzle-edit-cancel").addEventListener("click", closeNozzleEditor);
+        document.getElementById("nozzle-edit-modal").addEventListener("click", e => { if (e.target.id === "nozzle-edit-modal") closeNozzleEditor(); });
+        document.addEventListener("keydown", e => { if (e.key === "Escape" && !document.getElementById("nozzle-edit-modal").hidden) closeNozzleEditor(); });
+        // Natural, Unicode-aware name sorting. Preserve stable IDs and all backend ordering.
+        const nozzleNameCollator = new Intl.Collator(undefined, {numeric:true, sensitivity:"base"});
+        function sortedActiveNozzles() {
+            return (nozzleRegistry.nozzles || []).filter(n => !n.archived).slice().sort((a,b) =>
+                nozzleNameCollator.compare(String(a.name || ""), String(b.name || "")) ||
+                Number(a.diameter) - Number(b.diameter) ||
+                String(a.id).localeCompare(String(b.id)));
+        }
+        function selectMaintenanceTab(tab) {
+            for (const name of ["nozzles", "extruders"]) {
+                document.getElementById("maintenance-"+name).hidden = name !== tab;
+                document.getElementById("maintenance-"+name+"-tab").setAttribute("aria-pressed", String(name === tab));
+            }
+            if (tab === "extruders") refreshExtruders(latestLaneStatus);
+        }
+        const extruderPanel = document.getElementById("maintenance-extruders");
+        const extruderContent = document.getElementById("extruder-content");
+        const extruderMessage = document.getElementById("extruder-message");
+        const extruderActivity = document.getElementById("extruder-activity");
+        const extruderSlots = ["S1", "S2", "S3", "S4"];
+        const extruderTasks = {
+            feed_gear: "Feed Motor Gear Debris Cleaning",
+            cooling_fan: "Cooling Fan Dust Cleaning",
+            heatsink_fan: "Heatsink Fan Dust Cleaning"
+        };
+        let extruderView = null;
+        let extruderProposal = null;
+        let extruderRenderSignature = "";
+        let extruderRefreshing = false;
+        let extruderSaving = false;
+        let extruderActivityAt = 0;
+        let extruderActivityBusy = false;
+        const extruderHistoryOpen = new Set();
+
+        async function extruderRequest(payload) {
+            const options = {cache:"no-store"};
+            if (payload) {
+                options.method = "POST";
+                options.headers = {"Content-Type":"application/json","X-FFZSync-Token":SETTINGS_TOKEN};
+                options.body = JSON.stringify({...payload, printer:extruderView.printer});
+            }
+            const result = await fetch(`http://127.0.0.1:${APPLY_STATUS_PORT}/extruders`, options);
+            const data = await result.json();
+            if (!result.ok) throw new Error(data.error || "Extruder Manager is unavailable.");
+            return data;
+        }
+
+        async function refreshExtruders(status) {
+            if (extruderPanel.hidden || !extruderPanel.closest("details").open ||
+                !APPLY_STATUS_PORT || extruderRefreshing || extruderSaving) return;
+            extruderRefreshing = true;
+            try {
+                const view = await extruderRequest();
+                if (extruderView?.printer !== view.printer) {
+                    if (extruderContent.contains(document.activeElement)) document.activeElement.blur();
+                    extruderProposal = null;
+                    extruderRenderSignature = "";
+                    extruderActivityAt = 0;
+                    extruderMessage.textContent = "";
+                    extruderHistoryOpen.clear();
+                }
+                extruderView = view;
+                renderExtruders();
+                const live = status?.status === "Connected" && status.printer_ip === view.printer
+                    ? status.live_extruder_tools || {} : {};
+                for (const field of extruderContent.querySelectorAll("[data-extruder-live]")) {
+                    const hours = live[field.dataset.extruderLive];
+                    field.textContent = hours > 0 ? ` · +${nozzleTimeText(hours)} live estimate` : "";
+                }
+                if (view.printer && !view.registry && !extruderProposal) {
+                    await saveExtruder({action:"prepare"});
+                } else if (view.registry && !extruderActivityBusy && Date.now() >= extruderActivityAt) {
+                    extruderActivityAt = Date.now() + 300000;
+                    extruderActivityBusy = true;
+                    extruderRequest({action:"activity"}).catch(() => {}).finally(() => { extruderActivityBusy = false; });
+                }
+            } catch (error) {
+                extruderMessage.textContent = error.message;
+            } finally {
+                extruderRefreshing = false;
+            }
+        }
+
+        async function saveExtruder(payload) {
+            if (extruderSaving) return false;
+            extruderSaving = true;
+            extruderMessage.textContent = payload.action === "prepare" ? "Loading starting estimate…" : "";
+            try {
+                const result = await extruderRequest(payload);
+                if (result.proposal) extruderProposal = result.proposal;
+                else extruderView = result;
+                if (extruderContent.contains(document.activeElement)) document.activeElement.blur();
+                extruderRenderSignature = "";
+                renderExtruders(true);
+                extruderMessage.textContent = result.proposal ? "" : "Extruder data saved.";
+                return true;
+            } catch (error) {
+                extruderMessage.textContent = error.message;
+                return false;
+            } finally {
+                extruderSaving = false;
+            }
+        }
+
+        function renderExtruderSetup(count = 4) {
+            const total = extruderProposal.total_hours;
+            const estimate = total === null ? "" : (total / count).toFixed(4);
+            extruderContent.innerHTML = `
+                <p>${total === null
+                    ? "Moonraker job history is unavailable. Enter your printer's displayed total below or set starting hours manually."
+                    : `Moonraker job history totals ${nozzleTimeText(total)}. If the printer's Device Info shows a different lifetime, enter that value below.`}</p>
+                <p>Enter the total print hours shown on the printer to divide it equally among the installed extruders. For example, 274 h 57 min is 274,95 decimal hours. A comma in 274,57 means 274.57 hours. You can then adjust each estimate. Prints active at approval are excluded from later tracking.</p>
+                <form id="extruder-setup">
+                    <label>Total printer hours <input type="text" inputmode="decimal" data-decimal-input name="totalHours" placeholder="${total === null ? "Enter manually" : total.toFixed(4)}"></label>
+                    <label>Installed extruders <select name="count">${extruderSlots.map((_, i) =>
+                        `<option value="${i+1}" ${count === i+1 ? "selected" : ""}>${i+1}</option>`).join("")}</select></label>
+                    <div class="maintenance-grid">${extruderSlots.slice(0, count).map((slot, i) => `
+                        <div class="maintenance-item" data-extruder-start>
+                            <b>${slot}</b>
+                            <label>Name <input type="text" name="name${i}" value="Extruder ${"ABCD"[i]}" maxlength="40" required></label>
+                            <label>Starting hours <input type="text" inputmode="decimal" data-decimal-input name="hours${i}" value="${estimate ?? ""}" required></label>
+                        </div>`).join("")}</div>
+                    <button class="btn" type="submit">Confirm Starting Hours</button>
+                    <button class="btn" type="button" data-extruder-prepare>Reload Estimate</button>
+                </form>`;
+        }
+
+        function calendarDue(start, months) {
+            const date = new Date(start * 1000);
+            const day = date.getDate();
+            date.setDate(1);
+            date.setMonth(date.getMonth() + months);
+            const lastDay = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+            date.setDate(Math.min(day, lastDay));
+            return date.getTime() / 1000;
+        }
+
+        function renderExtruderTask(component, task, service, now) {
+            const isGear = task === "feed_gear";
+            const automatic = !isGear && service.interval === null;
+            const interval = automatic ? extruderView.activity?.months : service.interval;
+            const elapsed = isGear ? Math.max(0, component.hours - service.baseline_hours) : Math.max(0, now - service.baseline_time);
+            const span = isGear ? interval : interval ? calendarDue(service.baseline_time, interval) - service.baseline_time : 0;
+            const percent = span > 0 ? 100 * elapsed / span : 0;
+            const format = isGear ? nozzleTimeText : seconds => `${(seconds / 86400).toFixed(1)} days`;
+            const status = span > 0 ? (percent >= 100 ? "Service due" : `Remaining: ${format(span - elapsed)}`)
+                : isGear ? "Interval disabled" : "Automatic interval unavailable";
+            const units = isGear ? "h" : "months";
+            const id = component.id;
+            const historyKey = `${id}:${task}`;
+            const guide = maintenanceGuideUrl(maintenancePrinterName, task);
+            const title = extruderTasks[task];
+            return `<section class="service-task" data-extruder-task="${task}">
+                <div class="maintenance-line"><b class="maintenance-heading">${title}</b></div>
+                <div>${service.history.length ? "Since service" : "Since tracking began"}: <b>${format(elapsed)}</b></div>
+                <div class="service-track" role="progressbar" aria-label="${title}" ${span > 0 ? `aria-valuenow="${Math.min(100, percent).toFixed(1)}"` : ""}>
+                    <div class="service-fill ${percent >= 100 ? "due" : percent >= 80 ? "warning" : ""}" style="width:${Math.min(100, percent)}%"></div>
+                </div>
+                <div class="maintenance-line"><span>${span > 0 ? `${Math.round(percent)}% · ${interval} ${units}${automatic ? " (Auto)" : ""}` : ""}</span><span>${status}</span></div>
+                <form class="service-controls" data-extruder-interval>
+                    ${isGear ? "" : `<label>Mode <select name="mode"><option value="auto" ${automatic ? "selected" : ""}>Automatic</option><option value="manual" ${automatic ? "" : "selected"}>Manual</option></select></label>`}
+                    <label ${automatic ? "hidden" : ""}>Interval <input type="text" inputmode="decimal" data-decimal-input name="interval" min="${isGear ? 0 : 1}" ${isGear ? 'step="any"' : 'step="1" max="120"'}
+                        value="${service.interval ?? interval ?? 9}" ${automatic ? "disabled" : ""} required> ${units}</label>
+                    <button class="btn" type="submit">Save Interval</button>
+                </form>
+                <div class="service-controls">
+                    <button class="btn" type="button" data-extruder-service>Record Service</button>
+                    ${guide ? `<button class="btn" type="button" data-copy-guide="${guide}">Copy Guide Link</button>` : ""}
+                </div>
+                <details data-extruder-history="${historyKey}" ${extruderHistoryOpen.has(historyKey) ? "open" : ""}>
+                    <summary>Service history (${service.history.length})</summary>
+                    ${service.history.slice().reverse().map(entry =>
+                        `<div>${escapeText(new Date(entry.time * 1000).toLocaleString())} · ${nozzleTimeText(entry.hours)}</div>`).join("") || "No service recorded"}
+                </details>
+            </section>`;
+        }
+
+        function renderExtruders(force = false) {
+            const {registry, printer, activity, scan_status: scanStatus} = extruderView;
+            const now = Date.now() / 1000;
+            extruderActivity.textContent = registry ? [
+                activity?.months ? `90-day average: ${activity.hours_per_day.toFixed(2)} active print hours/day.`
+                    : activity?.error ? `Automatic intervals unavailable. ${activity.error}.` : "Waiting for 90-day Moonraker history.",
+                scanStatus ? `Usage tracking paused: ${scanStatus}` : ""
+            ].filter(Boolean).join(" ") : "";
+            const signature = JSON.stringify([printer, registry, activity?.months, maintenancePrinterName,
+                extruderProposal?.token, registry ? Math.floor(now / 3600) : 0]);
+            if (signature === extruderRenderSignature || (!force && extruderContent.contains(document.activeElement))) return;
+            extruderRenderSignature = signature;
+            if (!printer || !registry) {
+                if (printer && extruderProposal) renderExtruderSetup();
+                else extruderContent.textContent = printer ? "Loading starting estimate…" : "Select a printer to manage extruders.";
+                return;
+            }
+            const options = (slot) => '<option value="">Unmounted</option>' + registry.extruders.map(item =>
+                `<option value="${item.id}" ${registry.assignments[slot] === item.id ? "selected" : ""}>${escapeText(item.name)}</option>`).join("");
+            extruderContent.innerHTML = `
+                <p>Assign physical extruders after replacing or moving them. Lifetime is estimated from G-code.</p>
+                <div class="maintenance-slots">${extruderSlots.map(slot => `<label>${slot} <select data-extruder-slot="${slot}">${options(slot)}</select></label>`).join("")}</div>
+                <details class="maintenance-overview" ${extruderHistoryOpen.has("add") ? "open" : ""} data-extruder-history="add">
+                    <summary>Add Extruder</summary>
+                    <form id="extruder-add"><label>Name <input type="text" name="name" maxlength="40" required></label>
+                        <button class="btn" type="submit">Add</button></form>
+                </details>
+                <div class="maintenance-grid">${registry.extruders.map(component => {
+                    const slot = extruderSlots.find(key => registry.assignments[key] === component.id) || "Unmounted";
+                    const editKey = `${component.id}:edit`;
+                    return `<article class="maintenance-item" data-extruder-id="${component.id}">
+                        <div class="maintenance-line"><b class="maintenance-name maintenance-heading">${escapeText(component.name)}</b><span>${slot}</span></div>
+                        <div>Lifetime: <b>${nozzleTimeText(component.hours)}</b><span data-extruder-live="${component.id}"></span></div>
+                        <details data-extruder-history="${editKey}" ${extruderHistoryOpen.has(editKey) ? "open" : ""}><summary>Edit Extruder</summary>
+                            <form data-extruder-edit data-original-hours="${component.hours}" class="service-controls">
+                                <label>Name <input type="text" name="name" value="${escapeText(component.name)}" maxlength="40" required></label>
+                                <label>Lifetime (h) <input type="text" inputmode="decimal" data-decimal-input name="hours" min="0" value="${component.hours}" required></label>
+                                <button class="btn" type="submit">Save</button>
+                            </form>
+                        </details>
+                        ${Object.entries(component.tasks).map(([task, service]) => renderExtruderTask(component, task, service, now)).join("")}
+                    </article>`;
+                }).join("")}</div>`;
+        }
+
+        extruderContent.addEventListener("toggle", event => {
+            const key = event.target.dataset.extruderHistory;
+            if (!key || !event.target.isConnected) return;
+            if (event.target.open) extruderHistoryOpen.add(key);
+            else extruderHistoryOpen.delete(key);
+        }, true);
+
+        extruderContent.addEventListener("change", async event => {
+            const field = event.target;
+            if (field.matches("[data-extruder-slot]")) {
+                if (!await saveExtruder({action:"assign", slot:field.dataset.extruderSlot, id:field.value || null})) {
+                    field.value = extruderView.registry.assignments[field.dataset.extruderSlot] || "";
+                }
+            } else if (field.matches("#extruder-setup select[name=count]")) {
+                const total = decimalValue(field);
+                renderExtruderSetup(Number(field.value));
+                const input = extruderContent.querySelector("#extruder-setup [name=totalHours]");
+                input.value = total !== null ? String(total).replace(".", ",") : "";
+                input.dispatchEvent(new Event("input", {bubbles:true}));
+            } else if (field.matches("[data-extruder-interval] select")) {
+                const input = field.form.elements.interval;
+                input.disabled = input.closest("label").hidden = field.value === "auto";
+            }
+        });
+
+        extruderContent.addEventListener("input", event => {
+            const field = event.target;
+            if (!field.matches("#extruder-setup [name=totalHours]")) return;
+            const total = decimalValue(field);
+            if (total === null || total < 0) return;
+            const count = Number(field.form.elements.count.value);
+            const share = (total / count).toFixed(4).replace(".", ",");
+            for (const input of field.form.querySelectorAll("[data-extruder-start] [data-decimal-input]")) input.value = share;
+        });
+
+        extruderContent.addEventListener("submit", async event => {
+            event.preventDefault();
+            const form = event.target;
+            const fields = form.elements;
+            const id = form.closest("[data-extruder-id]")?.dataset.extruderId;
+            if (form.id === "extruder-setup") {
+                const extruders = Array.from({length:Number(fields.count.value)}, (_, i) =>
+                    ({name:fields["name"+i].value, hours:decimalValue(fields["hours"+i])}));
+                const totalHours = fields.totalHours.value === "" ? null : decimalValue(fields.totalHours);
+                await saveExtruder({action:"initialize", token:extruderProposal.token, total_hours:totalHours, extruders});
+            } else if (form.id === "extruder-add") {
+                await saveExtruder({action:"add", name:fields.name.value});
+            } else if (form.matches("[data-extruder-edit]")) {
+                await saveExtruder({action:"edit", id, name:fields.name.value,
+                    hours:decimalValue(fields.hours), original_hours:Number(form.dataset.originalHours)});
+            } else if (form.matches("[data-extruder-interval]")) {
+                await saveExtruder({action:"interval", id, task:form.closest("[data-extruder-task]").dataset.extruderTask,
+                    interval:fields.mode?.value === "auto" ? null : decimalValue(fields.interval)});
+            }
+        });
+
+        extruderContent.addEventListener("click", event => {
+            if (event.target.closest("[data-extruder-prepare]")) {
+                saveExtruder({action:"prepare"});
+            }
+            const button = event.target.closest("[data-extruder-service]");
+            if (!button) return;
+            const task = button.closest("[data-extruder-task]").dataset.extruderTask;
+            if (window.confirm(`Record ${extruderTasks[task]} now?`)) {
+                saveExtruder({action:"service", task, id:button.closest("[data-extruder-id]").dataset.extruderId});
+            }
+        });
+
+        function renderMaintenanceOverview() {
+            const root = document.getElementById("maintenance-overview");
+            if (!root || root.querySelector("input:focus")) return;
+            if (root.dataset.renderedSignature === lastNozzleRegistrySignature) return;
+            root.dataset.renderedSignature = lastNozzleRegistrySignature;
+            const groupState = new Map(Array.from(root.querySelectorAll("[data-diameter-group]"), el => [el.dataset.diameterGroup, el.open]));
+            const historyState = new Map(Array.from(root.querySelectorAll("[data-history-id]"), el => [el.dataset.historyId, el.open]));
+            let storedGroups = {};
+            try { storedGroups = JSON.parse(localStorage.getItem("ffz.maintenance.groups") || "{}"); } catch (_) {}
+            const groups = new Map();
+            for (const n of sortedActiveNozzles()) {
+                const diameter = Number(n.diameter);
+                const key = Number.isFinite(diameter) && diameter > 0 ? String(diameter) : "unknown";
+                if (!groups.has(key)) groups.set(key, []);
+                groups.get(key).push(n);
+            }
+            const renderCard = n => {
+                const slot = Object.keys(nozzleRegistry.assignments || {}).find(k => nozzleRegistry.assignments[k] === n.id) || "Unmounted";
+                const renderTask = (task, title, prefix, recommended, defaultInterval) => {
+                    const interval = Number(n[prefix+"service_interval_hours"] ?? defaultInterval);
+                    const elapsed = Math.max(0, Number(n.hours || 0) - Number(n[prefix+"service_baseline_hours"] || 0));
+                    const percent = interval > 0 ? elapsed / interval * 100 : 0;
+                    const history = n[prefix+"service_history"] || [];
+                    const status = interval > 0 ? (percent >= 100 ? "Service due" : "Remaining: " + nozzleTimeText(interval-elapsed)) : "No service interval configured";
+                    const key = n.id+":"+task;
+                    const guide = maintenanceGuideUrl(maintenancePrinterName, task);
+                    const guideLink = guide ? `<span class="service-guide-actions"><button type="button" class="btn" data-copy-guide="${guide}" title="Copy Flashforge maintenance guide URL">Copy Guide Link</button></span>` : "";
+                    return `<section class="service-task" data-task="${task}">
+                    <div class="maintenance-line"><b class="maintenance-heading">${title}</b><span>Since service: <b>${nozzleTimeText(elapsed)}</b></span></div>
+                    <div class="service-track"><div class="service-fill ${percent>=100?'due':percent>=80?'warning':'normal'}" style="width:${Math.min(100,percent)}%"></div></div>
+                    <div class="maintenance-line service-scale"><span>${interval?percent.toFixed(1)+'%':'Disabled'}</span><span>${recommended} ${guideLink}</span></div>
+                    <div class="service-controls"><label>Interval (h) <input data-service-interval type="text" inputmode="decimal" data-decimal-input min="0" step="any" value="${interval}"></label><button class="btn" data-service-save>Save</button><button class="btn" data-service-record>Record service</button></div>
+                    <div class="service-footer"><details data-history-id="${escapeText(key)}" ${historyState.get(key)?'open':''}><summary>Service history (${history.length})</summary>${history.slice().reverse().map(e=>`<div>${escapeText(new Date(e.time*1000).toLocaleString())} · ${nozzleTimeText(e.hours)}</div>`).join('') || 'No service recorded'}</details><span class="service-status">${status}</span></div></section>`;
+                };
+                return `<article class="maintenance-item" data-service-id="${escapeText(n.id)}"><div class="maintenance-line"><b class="maintenance-name maintenance-heading">${escapeText(n.name)}</b><span>${escapeText(slot)}</span></div><div>Lifetime: <b>${nozzleTimeText(n.hours)}</b></div>${renderTask('cold_pull','Cold pull','','400h guideline',400)}${renderTask('tip_cleaning','Nozzle tip cleaning','tip_','50h optional · user experience',0)}</article>`;
+            };
+            root.innerHTML = Array.from(groups.entries()).sort(([a],[b]) => (a === "unknown" ? Infinity : Number(a)) - (b === "unknown" ? Infinity : Number(b))).map(([key, nozzles]) => {
+                const title = key === "unknown" ? "Unknown diameter" : Number(key).toFixed(Math.max(2, (key.split(".")[1] || "").length)) + " mm";
+                return `<details class="maintenance-group" data-diameter-group="${escapeText(key)}" ${(groupState.get(key) ?? storedGroups[key]) === true ? "open" : ""}><summary>${escapeText(title)}<span class="maintenance-count">${nozzles.length} ${nozzles.length === 1 ? "nozzle" : "nozzles"}</span></summary><div class="maintenance-grid">${nozzles.map(renderCard).join("")}</div></details>`;
+            }).join("") || "No nozzles registered yet.";
+            root.querySelectorAll("[data-service-id]").forEach(card => {
+                const id = card.dataset.serviceId;
+                card.querySelectorAll("[data-task]").forEach(taskEl => {
+                const task = taskEl.dataset.task;
+                taskEl.querySelector("[data-service-save]").onclick = async () => {
+                    const field = taskEl.querySelector("[data-service-interval]");
+                    const interval = decimalValue(field);
+                    if (interval === null || interval < 0) { field.setCustomValidity("Enter a nonnegative number. Use a comma or period for decimals."); field.reportValidity(); return; }
+                    field.setCustomValidity("");
+                    if (await nozzleAction({action:"service_interval",id,task,interval})) { document.activeElement?.blur(); renderMaintenanceOverview(); }
+                };
+                taskEl.querySelector("[data-service-record]").onclick = async () => {
+                    if (!window.confirm("Record " + (task === "cold_pull" ? "cold pull" : "nozzle tip cleaning") + " at the current stored lifetime hours? Lifetime hours will not be reset.")) return;
+                    if (await nozzleAction({action:"record_service",id,task})) { document.activeElement?.blur(); renderMaintenanceOverview(); }
+                };
+                });
+            });
+            root.querySelectorAll("[data-diameter-group]").forEach(el => el.addEventListener("toggle", () => { storedGroups[el.dataset.diameterGroup] = el.open; try {localStorage.setItem("ffz.maintenance.groups", JSON.stringify(storedGroups));} catch (_) {} }));
+        }
+        let selectedRegistryNozzleId = "";
+        function renderNozzleRegistry() {
+            renderMaintenanceOverview();
+            const list = document.getElementById("nozzle-registry-list");
+            if (!list) return;
+            const active = sortedActiveNozzles();
+            const count = document.getElementById("nozzle-registry-count");
+            if (count) count.textContent = String(active.length);
+            if (!active.some(n => n.id === selectedRegistryNozzleId)) selectedRegistryNozzleId = active[0]?.id || "";
+            if (!active.length) {
+                list.innerHTML = '<div style="font-size:12px;color:#aaa;">No nozzles registered yet.</div>';
+                return;
+            }
+            const options = active.map(n => {
+                const slot = Object.keys(nozzleRegistry.assignments || {}).find(k => nozzleRegistry.assignments[k] === n.id) || "Unmounted";
+                return `<option value="${escapeText(n.id)}" ${n.id === selectedRegistryNozzleId ? "selected" : ""}>${escapeText(n.name)} · ${Number(n.diameter).toLocaleString()} mm · ${nozzleTimeText(n.hours)} (${escapeText(slot)})</option>`;
+            }).join("");
+            list.innerHTML = `<div style="display:flex;gap:8px;align-items:center;min-width:0;">
+                <select id="nozzle-registry-select" aria-label="Choose nozzle to edit" style="flex:1 1 auto;min-width:0;max-width:100%;background:#252525;color:#ddd;border:1px solid #555;border-radius:4px;padding:7px;font-size:12px;">${options}</select>
+                <button class="btn" id="nozzle-registry-edit" type="button">Edit</button>
+            </div>`;
+            const select = document.getElementById("nozzle-registry-select");
+            select.addEventListener("change", () => { selectedRegistryNozzleId = select.value; });
+            document.getElementById("nozzle-registry-edit").addEventListener("click", () => editNozzle(select.value));
+        }
+        let spoolEditTarget = null;
+        let latestMappedSlots = {};
+        function editChannelNozzle(slot) {
+            const id = (nozzleRegistry.assignments || {})[slot];
+            if (id) editNozzle(id);
+        }
+        function editChannelSpool(slot) {
+            const lane = "E" + String(Number(slot.slice(1)) - 1);
+            const data = latestMappedSlots[lane];
+            const id = Number(data?.spool_id);
+            if (!data || !Number.isSafeInteger(id) || id <= 0 || !Number.isFinite(data.remaining_weight)) return;
+            spoolEditTarget = {slot, spool_id:id};
+            document.getElementById("spool-edit-title").textContent = "Edit Spool · " + slot;
+            document.getElementById("spool-edit-identity").textContent = "Spool ID: " + id + " · " + (data.klipper_vendor || "") + " " + (data.klipper_subtype || "");
+            document.getElementById("spool-edit-weight").value = data.remaining_weight;
+            document.getElementById("spool-edit-error").textContent = "";
+            document.getElementById("spool-edit-modal").hidden = false;
+            document.getElementById("spool-edit-weight").focus();
+        }
+        function closeSpoolEditor() {
+            document.getElementById("spool-edit-modal").hidden = true;
+            spoolEditTarget = null;
+        }
+        document.getElementById("spool-edit-cancel").addEventListener("click", closeSpoolEditor);
+        document.getElementById("spool-edit-modal").addEventListener("click", e => { if (e.target.id === "spool-edit-modal") closeSpoolEditor(); });
+        document.addEventListener("keydown", e => { if (e.key === "Escape" && !document.getElementById("spool-edit-modal").hidden) closeSpoolEditor(); });
+        document.getElementById("spool-edit-form").addEventListener("submit", async e => {
+            e.preventDefault();
+            if (!spoolEditTarget) return;
+            const gramsText = document.getElementById("spool-edit-weight").value.trim();
+            const grams = parseDecimalInput(gramsText);
+            const error = document.getElementById("spool-edit-error");
+            if (grams === null || grams < 0) { error.textContent = "Enter a valid nonnegative weight. Use a comma or period for decimals."; return; }
+            const button = document.getElementById("spool-edit-save");
+            button.disabled = true;
+            try {
+                const response = await fetch(`http://127.0.0.1:${APPLY_STATUS_PORT}/edit-spool`, {
+                    method:"POST", mode:"cors", cache:"no-store",
+                    headers:{"Content-Type":"application/json","X-FFZSync-Token":SETTINGS_TOKEN},
+                    body:JSON.stringify({...spoolEditTarget,remaining_weight:grams})
+                });
+                const result = await response.json();
+                if (!response.ok || !result.ok) throw new Error(result.error || "Spoolman update failed");
+                closeSpoolEditor();
+                await fetchLiveKlipperData();
+            } catch (err) { error.textContent = String(err.message || err); }
+            finally { button.disabled = false; }
+        });
+        function nozzleHeader(slot) {
+            const id = (nozzleRegistry.assignments || {})[slot];
+            const mounted = (nozzleRegistry.nozzles || []).find(n => n.id === id);
+            const live = latestLaneStatus?.status === "Connected" ? latestLaneStatus?.live_nozzle_tools?.[slot] : null;
+            const minutes = Number(live?.estimated_hours) * 60;
+            const suffix = mounted && live?.observed_nozzle_id === id && Number.isFinite(minutes) && minutes > 0
+                ? ` (+${minutes < 1 ? "<1" : Math.round(minutes)}m)` : "";
+            const text = mounted ? `${mounted.name} · ${nozzleTimeText(mounted.hours)}${suffix}` : "No nozzle assigned";
+            const available = sortedActiveNozzles().filter(n =>
+                (!Object.values(nozzleRegistry.assignments || {}).includes(n.id) || n.id === id));
+            const options = `<option value="">No nozzle assigned</option>` + available.map(n =>
+                `<option value="${escapeText(n.id)}" ${n.id === id ? "selected" : ""}>${escapeText(n.name)} · ${Number(n.diameter)} mm · ${nozzleTimeText(n.hours)}${n.id === id ? escapeText(suffix) : ""}</option>`).join("");
+            return `<label style="display:flex;align-items:center;gap:5px;max-width:55%;min-width:0;margin-left:auto;" title="Mounted nozzle: ${escapeText(text)}">
+                <select data-nozzle-slot="${slot}" aria-label="Mounted nozzle ${slot}" style="max-width:100%;min-width:0;text-overflow:ellipsis;color:#ddd;background:#252525;border:1px solid #555;border-radius:4px;font-size:11px;padding:3px;cursor:pointer;">${options}</select></label>`;
+        }
+        async function assignNozzle(slot, id) { await nozzleAction({action:"assign",slot,id:id || null}); }
+        function syncTheme() {
+            document.body.classList.remove('ffz-light');
+            const rgb = getComputedStyle(document.body).backgroundColor.match(/[\d.]+/g);
+            const light = rgb && rgb.slice(0,3).map(Number).reduce((a,b)=>a+b,0)>420;
+            document.body.classList.toggle('ffz-light', Boolean(light || matchMedia('(prefers-color-scheme: light)').matches && !rgb));
+        }
+        syncTheme(); matchMedia('(prefers-color-scheme: light)').addEventListener('change',syncTheme);
+        setInterval(syncTheme,2000);
+        refreshNozzles();
+        // Stable settings.json is authoritative. No host config mirror.
+        const BOOTSTRAP_CONFIG = __BOOTSTRAP_CONFIG__;
+        let pluginConfig = Object.assign({}, BOOTSTRAP_CONFIG);
+        const logLevel = document.getElementById("log-level");
+        logLevel.value = pluginConfig.log_level || "WARN & ERROR";
+        logLevel.onchange = async () => { try { await savePluginSettings({log_level:logLevel.value}); refreshDebugLog(true); } catch(e) { logLevel.value=pluginConfig.log_level; logLevel.title=String(e); } };
+        for (const [id,key,def] of [["checkpoint-days","checkpoint_days",30],["checkpoint-count","checkpoint_count",100]]) {
+            const el=document.getElementById(id); el.value=pluginConfig[key] || def;
+            el.onchange=async()=>{try { if(!el.checkValidity()) throw Error("Invalid retention"); await savePluginSettings({[key]:Number(el.value)}); numericOriginal.set(el, el.value); } catch(e) {el.value=pluginConfig[key] || def; el.title=String(e);} };
+        }
+        async function cleanupNow(){const el=document.getElementById("cleanup-status");try {const r=await fetch(`http://127.0.0.1:${APPLY_STATUS_PORT}/cleanup-checkpoints`,{method:"POST",headers:{"X-FFZSync-Token":SETTINGS_TOKEN}});const d=await r.json();if(!d.ok)throw Error(d.error);el.textContent=`Removed ${d.removed} files.`;}catch(e){el.textContent=String(e);}}
+        const maintenance=document.getElementById("maintenance-manager"); maintenance.open=pluginConfig.maintenance_open===true;
+        maintenance.ontoggle=async()=>{if(maintenance.open!==Boolean(pluginConfig.maintenance_open))try{await savePluginSettings({maintenance_open:maintenance.open});}catch(e){maintenance.title=String(e);}};
+        const verboseLive = document.getElementById("verbose-live-nozzle");
+        verboseLive.checked = pluginConfig.verbose_live_nozzle_diagnostics === true;
+        verboseLive.addEventListener("change", async () => {
+            try { await savePluginSettings({verbose_live_nozzle_diagnostics:verboseLive.checked}); }
+            catch (e) { verboseLive.checked = pluginConfig.verbose_live_nozzle_diagnostics === true; verboseLive.title = String(e); }
+        });
+        pluginConfig.filament_mapping = Object.assign({}, DEFAULT_FILAMENT_MAPPING,
+            BOOTSTRAP_CONFIG.filament_mapping || {});
+
+        async function savePluginSettings(patch) {
+            if (!APPLY_STATUS_PORT || !SETTINGS_TOKEN) {
+                throw new Error("Local settings bridge is unavailable; nothing was saved");
+            }
+            const response = await fetch(`http://127.0.0.1:${APPLY_STATUS_PORT}/save-settings`, {
+                method: "POST", mode: "cors", cache: "no-store",
+                headers: {"Content-Type": "application/json", "X-FFZSync-Token": SETTINGS_TOKEN},
+                body: JSON.stringify({changes: patch})
+            });
+            const result = await response.json();
+            if (!response.ok || !result.ok) {
+                throw new Error(result.error || "Persistent settings save failed");
+            }
+            // Only after settings.json is committed do we update the UI state.
+            pluginConfig = Object.assign({}, pluginConfig, result.settings || patch);
+            return result;
+        }
+        if (pluginConfig.dummy_e3_enabled === true) {
+            pluginConfig.dummy_e3_enabled = false;
+            // Retired setting is disabled in UI; no automatic save request.
+        }
+        if (!pluginConfig.spoolman_url) {
+            const status = document.getElementById("spoolman-status");
+            status.textContent = "Optional: configure Spoolman to enable filament synchronization. Nozzle Manager works without it.";
+            status.style.color = "#f5c56b";
+        }
+        updateSpoolmanSaveLabel();
+        // Spoolman is optional. Never block the physical nozzle controls.
+        setFirstTimeSetupMode(false);
+        const savedColorSize = Number(pluginConfig.color_indicator_size);
+        const initialColorSize = Number.isInteger(savedColorSize) && savedColorSize >= 16 && savedColorSize <= 48 && savedColorSize % 2 === 0 ? savedColorSize : 32;
+        document.getElementById("color-size-input").value = initialColorSize;
+        previewColorIndicatorSize();
+        document.getElementById("low-stock-input").value = pluginConfig.low_stock_percent ?? 20;
+        document.getElementById("show-api-diagnostic-input").checked = pluginConfig.show_api_diagnostic === true;
+        updateDiagnosticsLayout();
+        document.getElementById("diagnostics-start-collapsed-input").checked = pluginConfig.diagnostics_start_collapsed === true;
+        document.getElementById("diagnostics-logs-details").open = pluginConfig.diagnostics_start_collapsed !== true;
+        const diagnosticsDetails=document.getElementById("diagnostics-logs-details");
+        diagnosticsDetails.ontoggle=async()=>{const collapsed=!diagnosticsDetails.open;if(collapsed!==Boolean(pluginConfig.diagnostics_start_collapsed))try{await savePluginSettings({diagnostics_start_collapsed:collapsed});document.getElementById("diagnostics-start-collapsed-input").checked=collapsed;}catch(e){diagnosticsDetails.title=String(e);}};
+        document.getElementById("stretch-channels-input").checked = pluginConfig.stretch_channels === true;
+        previewStretchChannels();
+        document.getElementById("auto-apply").checked = pluginConfig.auto_apply_enabled === true;
+        document.getElementById("profile-change-sync-input").checked = pluginConfig.sync_on_printer_profile_change !== false;
+        const FILAMENT_MAPPING = pluginConfig.filament_mapping;
+        pollingInterval = pluginConfig.interval;
+        document.getElementById("interval-input").value = pollingInterval;
+
+        function mapMaterial(vendor, material, subtype) {
+            let baseKey = material ? material.toString().toUpperCase() : "PLA";
+            let subKey = subtype ? String(subtype).toUpperCase() : "";
+            let vendorKey = `${vendor || ""} ${material || ""}`.trim().toUpperCase();
+            return FILAMENT_MAPPING[subKey] || FILAMENT_MAPPING[vendorKey] || FILAMENT_MAPPING[baseKey] || (baseKey && baseKey !== "UNKNOWN" && baseKey !== "EMPTY" ? `Generic ${baseKey} @Orca` : null);
+        }
+
+        function previewColorIndicatorSize() {
+            const size = Number(document.getElementById("color-size-input").value);
+            document.getElementById("color-size-value").textContent = `${size} px`;
+            slotsContainer.style.setProperty("--ffzsync-color-size", `${size}px`);
+        }
+
+        function previewStretchChannels() {
+            slotsContainer.classList.toggle("stretch-channels", document.getElementById("stretch-channels-input").checked);
+        }
+
+        async function saveStretchChannels() {
+            const enabled = document.getElementById("stretch-channels-input").checked;
+            const output = document.getElementById("stretch-channels-status");
+            try {
+                const result = await savePluginSettings({stretch_channels: enabled});
+                const changed = Object.keys(result.changes || {}).length > 0;
+                output.textContent = changed ? `Saved layout: ${enabled ? "Full width" : "Compact"}.` : "No changes to save.";
+                output.style.color = changed ? "#81c784" : "#aaa";
+            } catch (err) {
+                output.textContent = "Could not save layout: " + err.message;
+                output.style.color = "#ff9999";
+            }
+        }
+
+        async function saveColorIndicatorSize() {
+            const size = Number(document.getElementById("color-size-input").value);
+            const output = document.getElementById("color-size-status");
+            if (!Number.isInteger(size) || size < 16 || size > 48 || size % 2 !== 0) {
+                output.textContent = "Choose an even size between 16 and 48 px.";
+                output.style.color = "#ff9999";
+                return;
+            }
+            try {
+                const result = await savePluginSettings({color_indicator_size: size});
+                const changed = Object.keys(result.changes || {}).length > 0;
+                output.textContent = changed ? `Saved color indicator size: ${size} px.` : "No changes to save.";
+                output.style.color = changed ? "#81c784" : "#aaa";
+            } catch (err) {
+                output.textContent = "Could not save indicator size: " + err.message;
+                output.style.color = "#ff9999";
+            }
+        }
+
+        async function saveLowStockThreshold() {
+            const input = document.getElementById("low-stock-input");
+            const output = document.getElementById("low-stock-status");
+            const threshold = Number(input.value);
+            output.style.color = "#aaa";
+            if (!Number.isInteger(threshold) || threshold < 0 || threshold > 100 || input.value.trim() === "") {
+                output.textContent = "Enter an integer from 0 to 100.";
+                output.style.color = "#ff9999";
+                return;
+            }
+            try {
+                const result = await savePluginSettings({low_stock_percent: threshold});
+                const changed = Object.keys(result.changes || {}).length > 0;
+                numericOriginal.set(input, input.value);
+                output.textContent = changed ? `Saved low-stock threshold: ${threshold}%.` : "No changes to save.";
+                output.style.color = changed ? "#81c784" : "#aaa";
+                if (changed) fetchLiveKlipperData();
+            } catch (err) {
+                output.textContent = "Could not save threshold: " + err.message;
+                output.style.color = "#ff9999";
+            }
+        }
+
+        async function requestSpoolmanAccess(value) {
+            const response = await fetch(`http://127.0.0.1:${APPLY_STATUS_PORT}/request-spoolman-access`, {
+                method:"POST", mode:"cors", headers:{"X-FFZSync-Token":SETTINGS_TOKEN}
+            });
+            const data = await response.json();
+            if (data.ok) {
+                const parsed = new URL(value);
+                approvedHostsThisSession.add(parsed.protocol + "//" + parsed.hostname);
+                setFirstTimeSetupMode(false);
+                await fetchLiveKlipperData();
+            }
+            return data;
+        }
+        async function saveSpoolmanUrl() {
+            const input = document.getElementById("spoolman-url");
+            const output = document.getElementById("spoolman-status");
+            const value = input.value.trim().replace(/\/+$/, "");
+            output.textContent = "";
+            try {
+                if (value) {
+                    const parsed = new URL(value);
+                    if (!["http:", "https:"].includes(parsed.protocol) || !parsed.hostname || parsed.username || parsed.password || parsed.search || parsed.hash)
+                        throw new Error("Enter a valid http(s) URL");
+                }
+                const result = await savePluginSettings({spoolman_url: value});
+                const changed = Object.keys(result.changes || {}).length > 0;
+                if (!value) {
+                    pendingSpoolmanVerificationUrl = "";
+                    updateSpoolmanSaveLabel();
+                    setFirstTimeSetupMode(false);
+                    output.textContent = "Spoolman URL cleared. Nozzle Manager remains available.";
+                    output.style.color = "#aaa";
+                    return;
+                }
+                if (spoolmanHostGranted(value)) {
+                    pendingSpoolmanVerificationUrl = "";
+                    updateSpoolmanSaveLabel();
+                    setFirstTimeSetupMode(false);
+                    output.textContent = changed ? "Saved. The next refresh will use this address." : "URL already saved and approved.";
+                    output.style.color = "#81c784";
+                    return;
+                }
+                output.textContent = "Saved. Requesting Spoolman access from Orca...";
+                output.style.color = "#f5c56b";
+                const access = await requestSpoolmanAccess(value);
+                pendingSpoolmanVerificationUrl = access.ok ? "" : value;
+                updateSpoolmanSaveLabel();
+                output.textContent = access.ok
+                    ? "Spoolman access verified. Refreshing filament data."
+                    : "Approve Orca's permission dialog, then click Verify URL to complete setup.";
+                output.style.color = access.ok ? "#81c784" : "#f5c56b";
+            } catch (err) {
+                pendingSpoolmanVerificationUrl = value || "";
+                updateSpoolmanSaveLabel();
+                output.textContent = "Could not save or verify URL: " + String(err);
+                output.style.color = "#ff9999";
+            }
+        }
+
+        async function testSpoolmanUrl() {
+            const output = document.getElementById("spoolman-status");
+            const value = document.getElementById("spoolman-url").value.trim();
+            if (!value || !APPLY_STATUS_PORT) {
+                output.textContent = "Enter a URL; local status service must be available.";
+                output.style.color = "#ff9999";
+                return;
+            }
+            if (!spoolmanHostGranted(value)) {
+                output.textContent = "This server host has not been approved. Click Save URL to request access, then retry the connection test.";
+                output.style.color = "#f5c56b";
+                return;
+            }
+            output.textContent = "Testing connection...";
+            try {
+                const response = await fetch(`http://127.0.0.1:${APPLY_STATUS_PORT}/spoolman-test?url=${encodeURIComponent(value)}`,
+                    {cache:"no-store", mode:"cors"});
+                const result = await response.json();
+                output.textContent = result.ok ? "Connection successful." : "Connection failed: " + result.message;
+                output.style.color = result.ok ? "#81c784" : "#ff9999";
+            } catch (err) {
+                output.textContent = "Connection test failed: " + String(err);
+                output.style.color = "#ff9999";
+            }
+        }
+
+        function parseDecimalInput(value) {
+            const text = String(value ?? "").trim();
+            if (!/^[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)$/.test(text)) return null;
+            const parsed = Number(text.replace(",", "."));
+            return Number.isFinite(parsed) ? parsed : null;
+        }
+        function decimalValue(field) {
+            return parseDecimalInput(field.value);
+        }
+        function escapeText(value) {
+            return String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+        }
+
+        async function fetchLiveKlipperData() {
+            if (!APPLY_STATUS_PORT || laneStatusBusy) return;
+            laneStatusBusy = true;
+            try {
+                const response = await fetch(`http://127.0.0.1:${APPLY_STATUS_PORT}/lane-status?t=${Date.now()}`,
+                    {cache:"no-store", mode:"cors"});
+                if (!response.ok) throw new Error("HTTP " + response.status);
+                const status = await response.json();
+                // Do not clear the channel summary while processing a snapshot.
+                // Clearing it caused a one-second layout shift below Orca slots.
+                if (!document.querySelector("[data-nozzle-slot]:focus")) await refreshNozzles();
+                const slots = status.mapped_slots || {};
+                if (status.status === "Connected") latestMappedSlots = slots;
+                // A startup/transition snapshot may have no printer identity yet.
+                // Do not treat the first known identity as a printer switch.
+                const printerName = String(status.printer_name || "").trim();
+                if (maintenancePrinterName !== printerName) { maintenancePrinterName = printerName; document.getElementById("maintenance-overview").dataset.renderedSignature = ""; renderMaintenanceOverview(); }
+                refreshExtruders(status);
+                const printerIp = String(status.printer_ip || "").trim();
+                const identityKnown = Boolean(printerName || printerIp);
+                const identity = identityKnown ? JSON.stringify([printerName, printerIp]) : null;
+                const printerIdentityChanged = identityKnown && lastPrinterSignature !== null &&
+                    identity !== lastPrinterSignature;
+                // A successful audited probe is permission approval, even when
+                // an older backend snapshot still says permission required.
+                const displayStatus = status.status === "Printer Permission Required" &&
+                    verifiedPrinterHosts.has(printerIp) ?
+                    {...status, status:"Connecting", error:"Waiting for updated printer connection status."} : status;
+                // The backend's explicit connection failure must override stale
+                // initial HTML badge state (including after F5).
+                showConnectionStatus(displayStatus.status, printerIdentityChanged ||
+                    ["Connection Failed", "API Error", "Printer Permission Required", "No Active Printer", "Printer Changed"].includes(displayStatus.status));
+                if (printerIdentityChanged) {
+                    pendingSyncRequest = null;
+                    syncAvailabilityWarning = false;
+                    previousSyncMessage = null;
+                    lastSeenApplyResult = "";
+                    lastApplyResultSignature = null;
+                    hideHistoricalApplyResult = true;
+                    document.getElementById("last-apply-result").textContent =
+                        "No synchronization result for the currently selected printer.";
+                    const output = document.getElementById("sync-ui-status");
+                    output.textContent = "Printer changed. Previous synchronization result cleared.";
+                    output.style.color = "#f5c56b";
+                }
+                if (identityKnown) lastPrinterSignature = identity;
+                latestLaneStatus = status;
+                const spoolmanIndicator = document.getElementById("spoolman-connection-indicator");
+                if (spoolmanIndicator) {
+                    const connection = status.spoolman_connection || "Unknown";
+                    spoolmanIndicator.textContent = "Spoolman: " + (pluginConfig.spoolman_url ? connection : "Not configured (Nozzle Manager only)");
+                    spoolmanIndicator.style.color = connection === "Connected" ? "#8bdca6" :
+                        connection === "Disconnected" ? "#ff9999" : "#aaa";
+                }
+                updateSyncAvailability(status);
+                const nozzleOnly = !pluginConfig.spoolman_url;
+                document.getElementById("channel-section-title").textContent =
+                    nozzleOnly ? "Physical Nozzle Slots" : "Active Filament Channels";
+                // A single-tool printer without AFC lanes can still display its
+                // physical nozzle slot. Never pretend that AFC filament data exists.
+                const slotView = {...slots};
+                if (nozzleOnly && status.status === "Connected") {
+                    const count = Number(status.physical_slot_count || status.afc_lane_count || 0);
+                    if (Number.isInteger(count) && count >= 1 && count <= 4) {
+                        for (let i = 0; i < count; i++) {
+                            if (!slotView[`E${i}`]) slotView[`E${i}`] = {};
+                        }
+                    }
+                }
+                const ids = Object.keys(slotView).filter(k => /^E\d+$/.test(k))
+                    .sort((a,b) => Number(a.slice(1)) - Number(b.slice(1)));
+                const nextCardsHtml = ids.map(id => {
+                    const i = Number(id.slice(1));
+                    const slot = slotView[`E${i}`] || {};
+                    const slotLabel = `S${i + 1}`;
+                    const mat = escapeText(slot.klipper_material || "Unknown");
+                    const vendor = escapeText(slot.klipper_vendor || "-");
+                    const subtype = escapeText(slot.klipper_subtype || "-");
+                    const preset = escapeText(slot.resolved_preset_name || "-");
+                    const spool = escapeText(slot.spool_id ?? "Unassigned");
+                    const color = /^#[0-9a-fA-F]{6}$/.test(slot.color || "") ? slot.color : "#777777";
+                    const remaining = Number.isFinite(slot.remaining_weight) ? `${slot.remaining_weight.toFixed(1)} g` : "Unknown";
+                    const percent = Number.isFinite(slot.remaining_percent) ? `${slot.remaining_percent.toFixed(1)}%` : "Unknown";
+                    const stockValue = Number.isFinite(slot.remaining_percent) ? Math.max(0, Math.min(100, slot.remaining_percent)) : null;
+                    const lowThreshold = Number.isFinite(Number(pluginConfig.low_stock_percent)) ? Number(pluginConfig.low_stock_percent) : 20;
+                    const stockColor = stockValue === null ? "#666" : stockValue <= lowThreshold ? "#ef5350" : stockValue <= Math.min(100, lowThreshold * 2) ? "#ffbd4a" : "#43a66a";
+                    const stockMeter = `<div class="stock-meter" role="progressbar" aria-label="${slotLabel} remaining filament" aria-valuemin="0" aria-valuemax="100" ${stockValue === null ? 'aria-valuetext="Unknown"' : `aria-valuenow="${stockValue.toFixed(1)}"`}>
+                        <div class="stock-track"><div class="stock-fill" style="width:${stockValue === null ? 0 : stockValue}%;background:${stockColor}"></div></div>
+                        <div class="stock-scale"><span>0%</span><span>${stockValue === null ? "Unknown" : stockValue.toFixed(1) + "%"}</span><span>100%</span></div>
+                    </div>`;
+                    if (nozzleOnly) {
+                        return `<div class="slot-card" style="border-left:5px solid #777777">
+                            <div class="slot-text" style="display:flex;align-items:center;gap:6px;min-width:0;">
+                                <b style="color:#ff6b00">${slotLabel}</b>${nozzleHeader(slotLabel)}</div>
+                            <div class="slot-text" style="margin-top:9px;color:#aaa;">Physical nozzle tracking · Spoolman not configured</div>
+                            <div class="slot-text" style="margin-top:9px;display:flex;justify-content:flex-end;">
+                                <button class="btn" type="button" data-edit-nozzle="${slotLabel}"
+                                ${(nozzleRegistry.assignments || {})[slotLabel] ? "" : "disabled"}>✎ Nozzle</button>
+                            </div>
+                        </div>`;
+                    }
+                    const warning = slot.low_stock === true ? `<span style="color:#ffbe5c;font-weight:bold;">⚠ Low stock</span>` : "";
+                    return `<div class="slot-card" style="border-left:5px solid ${color}">
+                        <div class="slot-text" style="display:flex;align-items:center;gap:6px;min-width:0;"><span style="white-space:nowrap;"><b style="color:#ff6b00">${slotLabel}</b> &nbsp; Spool ID: ${spool}</span>${nozzleHeader(slotLabel)}</div>
+                        <div class="slot-text" style="margin-top:5px;">Material: <b>${mat}</b> &nbsp;|&nbsp; Vendor: ${vendor} &nbsp;|&nbsp; Filament: ${subtype}</div>
+                        <div class="slot-color-row">
+                            <div class="slot-color-indicator" style="background:${color}" role="img" aria-label="${slotLabel} filament color ${color}"></div>
+                            <div style="font-size:12px;min-width:0;overflow-wrap:anywhere;">Remaining: <b>${remaining}</b> &nbsp; (${percent}) &nbsp; ${warning}</div>
+                        </div>
+                        <div class="slot-text" style="color:#aaa;font-size:11px;margin-top:4px;display:flex;align-items:center;gap:6px;">
+                            <span style="min-width:0;overflow-wrap:anywhere;">${slot.resolved_preset_name ? `Paired to: <span style="color:#81c784">${preset}</span>` : `<span style="color:#ffbe5c">⚠ No matching preset; existing selection kept</span>`}</span>
+                            <span class="slot-quick-actions">
+                                <button class="btn" type="button" data-edit-spool="${slotLabel}" ${Number.isSafeInteger(Number(slot.spool_id)) && Number(slot.spool_id)>0 && Number.isFinite(slot.remaining_weight) ? "" : "disabled"} title="Edit active Spoolman spool">✎ Spool</button>
+                                <button class="btn" type="button" data-edit-nozzle="${slotLabel}" ${(nozzleRegistry.assignments || {})[slotLabel] ? "" : "disabled"} title="Edit assigned physical nozzle">✎ Nozzle</button>
+                            </span>
+                        </div>
+                        ${stockMeter}
+                    </div>`;
+                }).join("");
+                let nextSlotsHtml = nextCardsHtml;
+                if (!ids.length) {
+                    const [heading, detail] = emptyChannelsMessage(displayStatus);
+                    nextSlotsHtml = `<div class="slots-empty" role="status"><strong>${escapeText(heading)}</strong><p>${escapeText(detail)}</p></div>`;
+                }
+                // Keep last valid channel cards when the selected printer has not changed.
+                // Empty/transitional snapshots are not evidence that filament disappeared.
+                // Never retain a previous printer's cards after an identity switch.
+                const transientStatus = ["Disconnected", "Connection Failed", "API Error",
+                    "Local Status Unavailable", "Error", "Connecting", "Initializing"].includes(status.status);
+                // Preserve real filament cards during transient outages, but never
+                // preserve an old empty-state warning (especially permission required).
+                const hasKnownFilamentCards = lastRenderedSlotsHtml !== null &&
+                    lastRenderedSlotsHtml.includes('class="slot-card"');
+                const keepKnownCards = hasKnownFilamentCards &&
+                    (transientStatus || !ids.length) &&
+                    !printerIdentityChanged;
+                if (!keepKnownCards && lastRenderedSlotsHtml !== nextSlotsHtml) {
+                    slotsContainer.innerHTML = nextSlotsHtml;
+                    lastRenderedSlotsHtml = nextSlotsHtml;
+                    slotsContainer.querySelectorAll("[data-nozzle-slot]").forEach(el =>
+                        el.addEventListener("change", () => assignNozzle(el.dataset.nozzleSlot, el.value)));
+                    slotsContainer.querySelectorAll("[data-edit-spool]").forEach(el =>
+                        el.addEventListener("click", () => editChannelSpool(el.dataset.editSpool)));
+                    slotsContainer.querySelectorAll("[data-edit-nozzle]").forEach(el =>
+                        el.addEventListener("click", () => editChannelNozzle(el.dataset.editNozzle)));
+                }
+                document.getElementById("printer-access-controls").style.display =
+                    displayStatus.status === "Printer Permission Required" ? "block" : "none";
+                if (status.status === "Printer Permission Required" && printerIp && !attemptedPrinterHosts.has(printerIp)) {
+                    attemptedPrinterHosts.add(printerIp);
+                    // Explicit host comes from the selected Orca printer, not page input.
+                    requestPrinterAccess();
+                }
+                const mapping = displayStatus.status === "Printer Permission Required"
+                    ? "AFC unavailable — printer permission required"
+                    : (status.channel_mapping_status || "Unknown");
+                const summaryText = [displayStatus.error && displayStatus.error !== "None" ? displayStatus.error : "",
+                    `Orca slots: ${status.orca_slot_count ?? "?"} | Physical slots: ${status.physical_slot_count ?? "?"} | Mixed slots: ${status.mixed_slot_count ?? "?"} | AFC lanes: ${status.afc_lane_count ?? "?"} | ${mapping}`]
+                    .filter(Boolean).join(" | ");
+                if (errorBox.textContent !== summaryText) errorBox.textContent = summaryText;
+                lastUpdateLabel.textContent = Number.isFinite(status.last_update_epoch) ?
+                    new Intl.DateTimeFormat(undefined, {hour:"numeric", minute:"2-digit", second:"2-digit"}).format(new Date(status.last_update_epoch * 1000)) : (status.last_update || "-");
+            } catch (err) {
+                showConnectionStatus("Error");
+                errorBox.textContent = "Local status unavailable: " + String(err);
+                syncReady = false;
+                document.getElementById("sync-now").disabled = true;
+                // Do not destroy existing channel cards for a transient local HTTP
+                // failure. Backend safety state is still disabled immediately.
+                if (lastRenderedSlotsHtml === null) {
+                    const unavailable = '<div class="slots-empty" role="status"><strong>Status unavailable</strong><p>Cannot retrieve channel status from the local FFZ Sync service.</p></div>';
+                    if (lastRenderedSlotsHtml !== unavailable) {
+                        lastRenderedSlotsHtml = unavailable;
+                        slotsContainer.innerHTML = unavailable;
+                    }
+                }
+            } finally {
+                laneStatusBusy = false;
+            }
+        }
+
+        fetchLiveKlipperData();
+
+        let lastSeenApplyResult = "";
+        let lastDisplayedAutoResult = "";
+        let applyStatusBusy = false;
+        let pendingSyncRequest = null;
+        async function refreshApplyResult() {
+            if (applyStatusBusy) return;
+            applyStatusBusy = true;
+            try {
+                let result;
+                if (APPLY_STATUS_PORT) {
+                    const url = `http://127.0.0.1:${APPLY_STATUS_PORT}/apply-result?t=${Date.now()}`;
+                    const response = await fetch(url, {cache: "no-store", mode: "cors"});
+                    if (!response.ok) throw new Error("Status HTTP " + response.status);
+                    result = await response.json();
+                } else {
+                    // Fallback if the local status service could not start.
+                    result = readPluginConfig().last_apply_result;
+                }
+                if (!result) return;
+                if (hideHistoricalApplyResult && (!pendingSyncRequest || result.request_id !== pendingSyncRequest)) return;
+                if (hideHistoricalApplyResult && pendingSyncRequest && result.request_id === pendingSyncRequest)
+                    hideHistoricalApplyResult = false;
+                // Historical apply results are retained in backend logs, not shown as current after a printer switch.
+                if (lastPrinterSignature !== null && lastApplyResultSignature !== null &&
+                    lastApplyResultSignature !== lastPrinterSignature && !pendingSyncRequest) return;
+                const serialized = JSON.stringify(result, null, 2);
+                if (serialized !== lastSeenApplyResult) {
+                    lastSeenApplyResult = serialized;
+                    lastApplyResultSignature = lastPrinterSignature;
+                    document.getElementById("last-apply-result").textContent = serialized;
+                }
+                if ((pendingSyncRequest && result.request_id === pendingSyncRequest) || (!pendingSyncRequest && result.mode === "automatic" && result.success && serialized !== lastDisplayedAutoResult)) {
+                    if (result.mode === "automatic") lastDisplayedAutoResult = serialized;
+                    const output = document.getElementById("sync-ui-status");
+                    const items = Array.isArray(result.channels) ? result.channels : [];
+                    const changed = items.filter(x => x.changed).map(x => "S" + x.channel).join(", ");
+                    syncAvailabilityWarning = false;
+                    previousSyncMessage = null;
+                    output.textContent = result.success
+                        ? (result.mode === "automatic" ? "Auto Apply succeeded for S" + result.target_slot + "." : "Sync succeeded. Changed channels: " + (changed || "none") + ".")
+                        : "Sync failed/partial: " + (result.error || items.filter(x => !x.success).map(x => "S" + x.channel + ": " + (x.error || x.reason || "Synchronization failed")).join("; "));
+                    output.style.color = result.success ? "#81c784" : "#ff9999";
+                    pendingSyncRequest = null;
+                    if (latestLaneStatus) updateSyncAvailability(latestLaneStatus);
+                }
+
+            } catch (err) {
+                // Keep the last valid result; expose the transport error during a pending request.
+
+            } finally {
+                applyStatusBusy = false;
+            }
+        }
+        refreshApplyResult();
+        setInterval(refreshApplyResult, 1000);
+        let debugLogText = "";
+        let debugLogPaused = false;
+        let debugLogBusy = false;
+        function toggleDebugLogPause() {
+            debugLogPaused = !debugLogPaused;
+            document.getElementById("pause-log-btn").textContent = debugLogPaused ? "Resume Log" : "Pause Log";
+            document.getElementById("debug-log-status").textContent = debugLogPaused ?
+                "Log display paused. Backend continues recording events." : "Log display resumed.";
+            if (!debugLogPaused) refreshDebugLog();
+        }
+        let debugLogGeneration = 0;
+        async function clearDebugLog() {
+            if (!APPLY_STATUS_PORT) {
+                document.getElementById("debug-log-status").textContent = "Log service unavailable.";
+                return;
+            }
+            const button = document.getElementById("clear-log-btn");
+            button.disabled = true;
+            try {
+                const response = await fetch(`http://127.0.0.1:${APPLY_STATUS_PORT}/clear-debug-log`,
+                    {method: "POST", cache: "no-store", mode: "cors"});
+                if (!response.ok) throw new Error("HTTP " + response.status);
+                debugLogGeneration++;
+                debugLogPaused = false;
+                document.getElementById("pause-log-btn").textContent = "Pause Log";
+                button.focus();
+                debugLogText = "";
+                document.getElementById("debug-log").value = "No events yet.";
+                document.getElementById("debug-log-status").textContent = "Log cleared.";
+                if (!debugLogPaused) refreshDebugLog();
+            } catch (err) {
+                document.getElementById("debug-log-status").textContent = "Could not clear log: " + String(err);
+            } finally {
+                button.disabled = false;
+            }
+        }
+        // Convert Windows paths for readability in the *display only*.
+        // Structured JSON log data and actual filesystem paths remain untouched.
+        function readableLogValue(key, value) {
+            if (typeof value !== "string") return value;
+            if (!/[A-Za-z]:\\/.test(value) && !/^\\\\/.test(value)) return value;
+            return value.replace(/\\/g, "/");
+        }
+        async function refreshDebugLog(force = false) {
+            if ((!force && debugLogPaused) || debugLogBusy || !APPLY_STATUS_PORT) return;
+            debugLogBusy = true;
+            const generation = debugLogGeneration;
+            try {
+                const response = await fetch(`http://127.0.0.1:${APPLY_STATUS_PORT}/debug-log?t=${Date.now()}`,
+                    {cache:"no-store", mode:"cors"});
+                if (!response.ok) throw new Error("HTTP " + response.status);
+                const events = await response.json();
+                const displayLogPayload = (event) => {
+                    const payload = Object.fromEntries(Object.entries(event).filter(([k]) => !["time","level","event"].includes(k)));
+                    // Display-only augmentation; do not mutate persisted structured events.
+                    const annotate = (obj) => {
+                        if (!obj || typeof obj !== "object") return obj;
+                        if (Array.isArray(obj)) return obj.map(annotate);
+                        const copy = {};
+                        for (const [key, value] of Object.entries(obj)) copy[key] = annotate(value);
+                        if (typeof copy.lane === "string" && /^E\d+$/.test(copy.lane) && !Object.hasOwn(copy, "slot")) {
+                            copy.slot = `S${Number(copy.lane.slice(1)) + 1}`;
+                        }
+                        return copy;
+                    };
+                    return annotate(payload);
+                };
+                const nextText = (Array.isArray(events) ? events : []).filter(e => logLevel.value === "ALL EVENTS" || e.level === "ERROR" || (e.level === "INFO" && /(?:_restored|_recovered)$/.test(e.event || "")) || (logLevel.value === "WARN & ERROR" && e.level === "WARN")).map(e =>
+                    `${e.time || ""} [${e.level || "INFO"}] ${e.event || "event"} ${JSON.stringify(displayLogPayload(e), readableLogValue)}`
+                ).join("\n");
+                // A successful fetch clears any previous transient fetch error,
+                // even when the user is selecting text and the log is frozen.
+                const logStatus = document.getElementById("debug-log-status");
+                if (!debugLogPaused && logStatus.textContent.startsWith("Log unavailable:")) {
+                    logStatus.textContent = "Log connection restored.";
+                }
+                // A pending HTTP response must never overwrite a paused/selected log.
+                if ((force || !debugLogPaused) && generation === debugLogGeneration && (force || document.activeElement !== document.getElementById("debug-log"))) {
+                    debugLogText = nextText;
+                    const logField = document.getElementById("debug-log");
+                    if (logField.value !== (debugLogText || "No events matching the selected log level.")) {
+                        logField.value = debugLogText || "No events matching the selected log level.";
+                    }
+                }
+            } catch (err) {
+                if (!debugLogPaused) document.getElementById("debug-log-status").textContent = "Log unavailable: " + String(err);
+            } finally {
+                debugLogBusy = false;
+            }
+        }
+        async function refreshDiagnostic(button) {
+            button.disabled = true;
+            const status = document.getElementById("api-diagnostic-status");
+            try {
+                const response = await fetch(`http://127.0.0.1:${APPLY_STATUS_PORT}/refresh-diagnostic`, {method:"POST", headers:{"X-FFZSync-Token":SETTINGS_TOKEN}});
+                const data = await response.json();
+                if (!response.ok || !data.ok || data.diagnostic.error) throw Error(data.error || data.diagnostic?.error || response.status);
+                document.getElementById("api-diagnostic").value = JSON.stringify(data.diagnostic,null,2);
+                status.textContent = "Diagnostic refreshed: " + data.diagnostic.time;
+            } catch(e) { status.textContent = "Refresh failed: " + e.message; }
+            finally { button.disabled = false; }
+        }
+        const brandRow = document.querySelector(".sync-diagnostics-row");
+        if (typeof ResizeObserver !== "undefined") new ResizeObserver(()=>{
+            const a = document.getElementById("filament-sync-section").getBoundingClientRect();
+            const b = document.getElementById("diagnostics-logs-details").getBoundingClientRect();
+            brandRow.classList.toggle("stacked", b.left < a.right - 2 || a.width < 160);
+        }).observe(brandRow);
+        function selectApiDiagnostic() {
+            const field = document.getElementById("api-diagnostic");
+            field.focus();
+            field.select();
+            document.getElementById("api-diagnostic-status").textContent = "Diagnostic selected. Press Ctrl+C to copy.";
+        }
+
+        function selectDebugLog() {
+            if (!debugLogPaused) toggleDebugLogPause();
+            const field = document.getElementById("debug-log");
+            field.focus();
+            field.select();
+            document.getElementById("debug-log-status").textContent = "Log selected and frozen. Press Ctrl+C to copy.";
+        }
+        refreshDebugLog();
+        setInterval(refreshDebugLog, 2000);
+
+        // The backend continues polling Moonraker/Spoolman at the configured
+        // interval. This lightweight UI timer only reads the cached local
+        // /lane-status snapshot, so a detected lane change appears promptly.
+        function startPolling() {
+            if (pollTimer) clearInterval(pollTimer);
+            pollTimer = setInterval(fetchLiveKlipperData, 1000);
+        }
+
+        startPolling();
+
+        async function syncNow() {
+            const output = document.getElementById("sync-ui-status");
+            const button = document.getElementById("sync-now");
+            if (!syncReady || !latestLaneStatus) {
+                syncAvailabilityWarning = true;
+                previousSyncMessage = null;
+                output.textContent = "Synchronization unavailable: printer and channel mapping must be ready.";
+                output.style.color = "#f5c56b";
+                return;
+            }
+            button.disabled = true;
+            try {
+                const requestId = String(Date.now()) + "-sync-" + Math.random().toString(36).slice(2);
+                const response = await fetch(`http://127.0.0.1:${APPLY_STATUS_PORT}/sync-now`, {
+                    method: "POST", mode: "cors", cache: "no-store",
+                    headers: {"Content-Type": "application/json", "X-FFZSync-Token": SETTINGS_TOKEN},
+                    body: JSON.stringify({request_id: requestId})
+                });
+                const result = await response.json();
+                if (!response.ok || !result.ok) throw new Error(result.error || "Sync request rejected");
+                pendingSyncRequest = requestId;
+                output.textContent = "Sync requested. Waiting for Python...";
+                output.style.color = "#aaa";
+            } catch (err) {
+                if (latestLaneStatus) updateSyncAvailability(latestLaneStatus);
+                syncAvailabilityWarning = false;
+                previousSyncMessage = null;
+                output.textContent = "Sync request failed: " + String(err);
+                output.style.color = "#ff9999";
+            }
+        }
+
+        async function toggleProfileChangeSync() {
+            const checkbox = document.getElementById("profile-change-sync-input");
+            const enabled = checkbox.checked;
+            const output = document.getElementById("profile-change-sync-status");
+            checkbox.disabled = true;
+            try {
+                await savePluginSettings({sync_on_printer_profile_change: enabled});
+                output.textContent = `Profile change sync ${enabled ? "enabled" : "disabled"}.`;
+                output.style.color = "#81c784";
+            } catch (err) {
+                checkbox.checked = !enabled;
+                output.textContent = "Setting was not saved: " + err.message;
+                output.style.color = "#ff9999";
+            } finally {
+                checkbox.disabled = false;
+            }
+        }
+
+        async function toggleAutoApply() {
+            const checkbox = document.getElementById("auto-apply");
+            const enabled = checkbox.checked;
+            checkbox.disabled = true;
+            document.getElementById("auto-apply-status").textContent = "";
+            try {
+                await savePluginSettings({auto_apply_enabled: enabled});
+                const output = document.getElementById("auto-apply-status");
+                output.textContent = `Auto Apply ${enabled ? "enabled" : "disabled"}.`;
+                output.style.color = "#81c784";
+            } catch (err) {
+                checkbox.checked = !enabled;
+                console.error("FFZ Sync auto apply save failed", err);
+                const output = document.getElementById("auto-apply-status");
+                output.textContent = "Auto Apply was not saved: " + err.message;
+                output.style.color = "#ff9999";
+            } finally {
+                checkbox.disabled = false;
+            }
+        }
+
+        async function saveInterval() {
+            const input = document.getElementById("interval-input");
+            const output = document.getElementById("interval-status");
+            output.textContent = "";
+            let requested = parseInt(input.value, 10);
+            if (!Number.isFinite(requested)) requested = pollingInterval;
+            const nextInterval = Math.max(5, Math.min(300, requested));
+            input.disabled = true;
+            try {
+                const result = await savePluginSettings({interval: nextInterval});
+                const changed = Object.keys(result.changes || {}).length > 0;
+                pollingInterval = nextInterval;
+                input.value = pollingInterval;
+                numericOriginal.set(input, input.value);
+                if (changed) startPolling();
+                output.textContent = changed ? `Refresh interval saved: ${pollingInterval} seconds.` : "No changes to save.";
+                output.style.color = changed ? "#81c784" : "#aaa";
+            } catch (err) {
+                input.value = pollingInterval;
+                console.error("FFZ Sync: Could not save refresh interval", err);
+                output.textContent = "Refresh interval was NOT saved: " + err.message;
+                output.style.color = "#ff9999";
+            } finally {
+                input.disabled = false;
+            }
+        }
+        // Distribute cards across balanced rows (7 cards / 5 capacity => 4 + 3).
+        function initializeResponsiveSettingsRows() {
+            const grid = document.querySelector(".settings-grid");
+            if (!grid) return;
+            const cards = Array.from(grid.querySelectorAll(":scope > .settings-card"));
+            if (!cards.length) return;
+            const gap = 14, minWidth = 320;
+            let lastCapacity = 0;
+            let lastVisibility = null;
+            function arrange() {
+                const width = grid.getBoundingClientRect().width;
+                if (!width) return;
+                const capacity = Math.min(5, Math.max(1, Math.floor((width + gap) / (minWidth + gap))));
+                const visibility = cards.map(card => card.hidden ? "0" : "1").join("");
+                if (capacity === lastCapacity && visibility === lastVisibility) return;
+                lastCapacity = capacity;
+                lastVisibility = visibility;
+                const visibleCards = cards.filter(card => !card.hidden);
+                const rowCount = Math.ceil(visibleCards.length / capacity);
+                const base = rowCount ? Math.floor(visibleCards.length / rowCount) : 0;
+                const extra = rowCount ? visibleCards.length % rowCount : 0;
+                const fragment = document.createDocumentFragment();
+                let offset = 0;
+                for (let rowIndex = 0; rowIndex < rowCount; rowIndex++) {
+                    const count = base + (rowIndex < extra ? 1 : 0);
+                    const row = document.createElement("div");
+                    row.className = "settings-row";
+                    row.style.setProperty("--settings-cols", String(count));
+                    for (let j = 0; j < count; j++) row.appendChild(visibleCards[offset++]);
+                    fragment.appendChild(row);
+                }
+                // Keep hidden cards in the document so their IDs and settings remain accessible.
+                for (const card of cards) if (card.hidden) fragment.appendChild(card);
+                grid.replaceChildren(fragment);
+            }
+            arrange();
+            const visibilityObserver = new MutationObserver(arrange);
+            for (const card of cards) {
+                visibilityObserver.observe(card, {attributes: true, attributeFilter: ["hidden"]});
+            }
+            if (typeof ResizeObserver !== "undefined") {
+                new ResizeObserver(arrange).observe(grid);
+            } else {
+                window.addEventListener("resize", arrange);
+            }
+        }
+        initializeResponsiveSettingsRows();
+        // Delegated handlers also cover dynamically rebuilt maintenance cards.
+        const numericOriginal = new WeakMap();
+        let selectingField = null;
+        document.addEventListener("focusin", e => {
+            const field = e.target;
+            if (!field.matches('input[type="number"]')) return;
+            numericOriginal.set(field, field.value);
+            selectingField = field;
+            field.select();
+        });
+        document.addEventListener("mouseup", e => {
+            if (e.target === selectingField) {
+                e.preventDefault();
+                selectingField.select();
+                selectingField = null;
+            }
+        });
+        document.addEventListener("focusout", e => {
+            if (selectingField === e.target) selectingField = null;
+        });
+        document.addEventListener("keydown", e => {
+            const field = e.target;
+            if (!field.matches('input[type="number"]') || e.isComposing) return;
+            if (e.key === "Escape") {
+                e.preventDefault(); e.stopImmediatePropagation();
+                field.value = numericOriginal.get(field) ?? field.value;
+                field.select(); return;
+            }
+            if (e.key !== "Enter") return;
+            e.preventDefault();
+            if (e.repeat || !field.reportValidity() || field.value === "") return;
+            if (field.matches('[data-service-interval]')) {
+                field.closest('[data-task]').querySelector('[data-service-save]').click();
+            } else if (field.id === 'interval-input') {
+                saveInterval().then(() => numericOriginal.set(field, field.value));
+            } else if (field.id === 'low-stock-input') {
+                saveLowStockThreshold().then(() => numericOriginal.set(field, String(pluginConfig.low_stock_percent ?? 20)));
+            } else if (['checkpoint-days','checkpoint-count'].includes(field.id)) {
+                field.blur(); // Existing change handler saves; never trigger cleanup.
+            } else if (field.form) {
+                field.form.requestSubmit();
+            }
+        }, true);
+        document.addEventListener("click", async e => {
+            const button = e.target.closest('[data-copy-guide]');
+            if (!button) return;
+            const url = button.dataset.copyGuide;
+            let copied = false;
+            try {
+                if (navigator.clipboard?.writeText) {
+                    await navigator.clipboard.writeText(url);
+                    copied = true;
+                }
+            } catch (_) {}
+            if (!copied) {
+                const field = document.createElement('textarea');
+                field.value = url;
+                field.style.cssText = 'position:fixed;left:0;top:0;opacity:0';
+                document.body.appendChild(field);
+                try { field.select(); copied = document.execCommand('copy'); } catch (_) {}
+                finally { field.remove(); }
+            }
+            if (copied) {
+                button.textContent = '✓ Copied!';
+                setTimeout(() => { button.textContent = 'Copy Guide Link'; }, 1800);
+            } else {
+                window.prompt('Copy the maintenance guide URL (Ctrl+C):', url);
+            }
+        });
+        // Reapply saved visibility after initial layout and host paint.
+        requestAnimationFrame(() => { updateDiagnosticsLayout(); requestAnimationFrame(updateDiagnosticsLayout); });
+
+    </script>
+
+</body>
+</html>

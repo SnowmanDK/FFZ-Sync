@@ -1,0 +1,6 @@
+{
+  "name": "FFZ Sync",
+  "version": "1.5.0-beta.20-diag.17",
+  "main": "FFZSync/__init__.py",
+  "type": "ui_tab"
+}

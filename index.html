@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Orca AFC Control Panel</title>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #1e1e1e; color: #e0e0e0; padding: 20px; margin: 0; }
+        .container { max-width: 600px; margin: 0 auto; background: #252526; padding: 20px; border-radius: 8px; box-shadow: 0 4px 10px rgba(0,0,0,0.3); }
+        h2 { color: #ff6b00; margin-top: 0; border-bottom: 1px solid #3c3c3c; padding-bottom: 10px; }
+        .status-badge { display: inline-block; padding: 4px 8px; border-radius: 4px; font-weight: bold; background: #3a3a3a; color: #aaa; }
+        .Connected { background: #1e4620; color: #81c784; }
+        .control-group { margin: 20px 0; display: flex; align-items: center; gap: 10px; }
+        input[type="number"] { background: #333; color: white; border: 1px solid #555; padding: 6px; border-radius: 4px; width: 60px; text-align: center; }
+        button { background: #ff6b00; color: white; border: none; padding: 7px 14px; border-radius: 4px; cursor: pointer; font-weight: bold; }
+        button:hover { background: #e05e00; }
+        .lane-card { background: #2a2a2a; margin: 10px 0; padding: 12px; border-radius: 6px; display: flex; align-items: center; justify-content: space-between; }
+        .footer { font-size: 11px; color: #777; margin-top: 20px; text-align: right; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h2>Orca AFC Control Panel</h2>
+        
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 20px;">
+            <div>Status: <span id="pluginStatus" class="status-badge">Loading...</span></div>
+            <div style="font-size: 13px;">Last Update: <b id="lastUpdate">-</b></div>
+        </div>
+
+        <div id="errorBox" style="display:none; color:#ff6b00; background:#3d1a1a; padding:10px; border-radius:4px; margin-bottom:15px; font-size:13px;"></div>
+
+        <h3 style="color: #ccc; margin-bottom: 5px;">Active Filament Channels</h3>
+        <div id="lanesContainer">
+            <!-- Kanaler S1 og frem indsættes dynamisk her via JavaScript -->
+        </div>
+
+        <div class="control-group">
+            <label>Refresh Interval (seconds):</label>
+            <input type="number" id="intervalInput" value="15" min="1" max="300">
+            <button onclick="updateTimer()">Update Timer</button>
+        </div>
+
+        <div class="footer">Orca_AFC v1.4.8 • Integrated CEF UI</div>
+    </div>
+
+    <script>
+        // Da orca_afc_status.json ligger i samme fane-mappe, kan Chromium hente den direkte
+        async function updateDashboard() {
+            try {
+                const response = await fetch('orca_afc_status.json?t=' + new Date().getTime());
+                if (!response.ok) return;
+                
+                const status = await response.json();
+                
+                document.getElementById('pluginStatus').innerText = status.status;
+                document.getElementById('pluginStatus').className = 'status-badge ' + status.status;
+                document.getElementById('lastUpdate').innerText = status.last_update;
+                document.getElementById('intervalInput').value = status.interval;
+
+                if (status.error && status.error !== "None") {
+                    document.getElementById('errorBox').style.display = 'block';
+                    document.getElementById('errorBox').innerText = 'Error: ' + status.error;
+                } else {
+                    document.getElementById('errorBox').style.display = 'none';
+                }
+
+                // Opdater kanaler (Hvis data findes)
+                let lanesHtml = '';
+                if (status.data) {
+                    for (let i = 1; i <= 4; i++) {
+                        const laneKey = 'lane' + i;
+                        if (status.data[laneKey]) {
+                            const lane = status.data[laneKey];
+                            lanesHtml += `
+                            <div class="lane-card" style="border-left: 6px solid ${lane.color || '#fff'};">
+                                <b style="color: #ff6b00; font-size: 16px;">E${i-1}</b>
+                                <span>${lane.vendor || 'Unknown'} - ${lane.material || 'Unknown'}</span>
+                                <div style="width: 20px; height: 20px; background: ${lane.color || '#fff'}; border-radius: 50%; border: 1px solid #fff;"></div>
+                            </div>`;
+                        }
+                    }
+                }
+                if (lanesHtml) document.getElementById('lanesContainer').innerHTML = lanesHtml;
+
+            } catch (e) {
+                console.error("Kunne ikke læse statusfilen:", e);
+            }
+        }
+
+        // Gemmer det nye interval ved at overskrive orca_afc_config.json dynamically
+        function updateTimer() {
+            const val = document.getElementById('intervalInput').value;
+            const configData = { "interval": parseInt(val) };
+            
+            // Vi bruger en skjult form eller fetch til at gemme, hvis jeres webserver understøtter det,
+            // eller lader JavaScript skrive til config i jeres lokale fil-miljø
+            console.log("Anmoder om nyt interval:", val);
+        }
+
+        // Kør opdatering hvert sekund
+        setInterval(updateDashboard, 1000);
+        updateDashboard();
+    </script>
+</body>
+</html>

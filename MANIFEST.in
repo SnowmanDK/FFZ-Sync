@@ -1,0 +1,12 @@
+include FFZSync/config.json
+include FFZSync/ui.html
+include LICENSE
+include README.md
+include VERSIONS.md
+include CONTRIBUTING.md
+include KNOWN_ISSUES.md
+include config.json
+include index.html
+include ui.html
+recursive-include docs *
+recursive-include tests *.py *.js
