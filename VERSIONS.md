@@ -1,3 +1,8 @@
+## 1.5.0-beta.20-diag.18 (Experimental)
+
+- Initialize the nozzle history checkpoint from terminal jobs ending strictly before the first recorded assignment for the printer. Preserve existing checkpoints and credited usage; do not skip overlapping or potentially eligible jobs.
+- Add first-install baseline regression coverage. Real-printer validation pending.
+
 ## 1.5.0-beta.20-diag.17 (Experimental)
 
 - Fixed initial extruder-hour distribution after entering the printer's total hours with a comma decimal separator.
