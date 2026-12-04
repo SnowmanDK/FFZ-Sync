@@ -366,6 +366,34 @@ def _history_checkpoint(registry, printer_ip):
     return None
 
 
+def _initial_nozzle_history_checkpoint(registry, printer_ip, ordered):
+    """Find a safe first-install boundary without skipping trackable jobs.
+
+    The first recorded physical-nozzle assignment is the earliest instant at
+    which this registry could attribute a print. Only terminal jobs which
+    FINISHED strictly before it are unambiguously pre-tracking. An overlapping
+    job must remain blocked for investigation, not silently discarded.
+    Existing checkpoints and previously credited jobs are never reset.
+    """
+    if _history_checkpoint(registry, printer_ip) is not None:
+        return None
+    assignment_times = [
+        event["time"] for event in registry.get("assignment_history", [])
+        if isinstance(event, dict) and event.get("printer_ip") == printer_ip
+        and type(event.get("time")) in (int, float)
+        and math.isfinite(event["time"])
+    ]
+    if not assignment_times:
+        return None
+    first_assignment = min(assignment_times)
+    historical = [job for job in ordered if job["end_time"] < first_assignment]
+    if not historical:
+        return None
+    last = historical[-1]  # ordered by (end_time, job_id)
+    return {"last_processed_end_time": last["end_time"],
+            "last_processed_job_id": str(last["job_id"])}
+
+
 def _checkpoint_after(job, checkpoint):
     """Deterministic ordering by end_time, then job_id."""
     position = (job["end_time"], str(job["job_id"]))
@@ -779,6 +807,22 @@ def update_nozzle_usage_from_history(printer_ip):
                       and isinstance(j.get("start_time"), (int, float))
                       and j.get("job_id") and isinstance(j.get("filename"), str)),
                      key=lambda j: (j["end_time"], str(j["job_id"])))
+    # On a fresh installation, obsolete terminal jobs must not prevent the
+    # first trackable job from being credited. Establish a per-printer baseline
+    # only for jobs ending BEFORE the first recorded nozzle assignment.
+    # Persist the boundary atomically and never replace an existing checkpoint.
+    with _nozzle_lock:
+        registry = read_nozzle_registry()
+        if _history_checkpoint(registry, printer_ip) is None:
+            baseline = _initial_nozzle_history_checkpoint(registry, printer_ip, ordered)
+            if baseline is not None:
+                registry.setdefault("history_checkpoints", {})[printer_ip] = baseline
+                write_nozzle_registry(registry)
+                checkpoint = baseline
+                debug_event("INFO", "nozzle_history_baseline_initialized",
+                            printer_ip=printer_ip,
+                            last_job_id=baseline["last_processed_job_id"],
+                            last_end_time=baseline["last_processed_end_time"])
     if checkpoint and ordered and (ordered[0]["end_time"], str(ordered[0]["job_id"])) > (checkpoint["last_processed_end_time"], str(checkpoint["last_processed_job_id"])):
         # The last 50 history records do not contain the checkpoint. This is
         # normal for busy printers, but cannot prove no jobs fell off the list.
