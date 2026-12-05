@@ -387,9 +387,9 @@ Both nozzle and extruder views display provisional additional usage during print
 
 ![Live extruder usage](images/extruder-hours-during-print.png)
 
-The initial test screenshots may show historical scan warnings caused by the known first-installation checkpoint issue. Live tracking continued to work despite that blockage.
+The following screenshots and measurements document the original diag.17 investigation of the first-installation history blockage. They are retained as historical validation evidence, not as instructions for current installations. The issue was subsequently fixed for clean installations in diag.18.
 
-After applying the documented workaround, two identical four-color jobs (0000A1 and 0000A2) were registered. The second job was registered automatically, and its final estimates matched its provisional estimates exactly:
+During the original diag.17 test, a manual checkpoint recovery allowed two four-color jobs (0000A1 and 0000A2) to be registered. The second job was registered automatically, and its final estimates matched its provisional estimates exactly:
 
 | Tool | Estimated hours per job | Extrusion moves |
 |---|---:|---:|
