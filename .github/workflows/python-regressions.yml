@@ -27,11 +27,11 @@ jobs:
         run: |
           python -m pip install wheel setuptools
           python setup.py bdist_wheel
-          git archive --format=zip --prefix=FFZ_Sync_1.5.0-beta.20-diag.18/ -o dist/FFZ_Sync_1.5.0-beta.20-diag.18_Experimental_Source.zip HEAD
+          git archive --format=zip --prefix=FFZ_Sync_1.5.0-beta.20-diag.19/ -o dist/FFZ_Sync_1.5.0-beta.20-diag.19_Experimental_Source.zip HEAD
           ls -l dist
           python -c "import zipfile; from pathlib import Path; files=list(Path('dist').glob('*.whl'))+list(Path('dist').glob('*.zip')); assert len(files)==2; assert all(zipfile.ZipFile(p).testzip() is None for p in files)"
       - uses: actions/upload-artifact@v4
         with:
-          name: FFZ-Sync-diag18
+          name: FFZ-Sync-diag19
           path: dist/*
           if-no-files-found: error
