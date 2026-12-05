@@ -165,7 +165,11 @@ class NozzleAwareResolverTests(unittest.TestCase):
         result = NS["map_material_to_orca_preset"](
             "Flashforge", "PLA-HS", "PLA-HS", {}, 0.6
         )
-        self.assertEqual(result, "Generic PLA-HS (0.6) @System")
+        self.assertEqual(result, "Generic PLA-HS")
+        self.assertEqual(
+            NS["resolve_existing_preset"](BUNDLE, result, 0.6),
+            "Generic PLA-HS (0.6) @System"
+        )
         self.assertEqual(EVENTS[0][0][1], "vendor_filament_preset_unavailable")
         self.assertIn("0.6 mm nozzle", EVENTS[0][1]["reason"])
         self.assertEqual(EVENTS[0][1]["fallback"], "generic_material_preset")
