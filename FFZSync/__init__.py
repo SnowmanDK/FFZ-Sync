@@ -3,7 +3,7 @@ import math
 # [tool.orcaslicer.plugin]
 # name = "FFZ Sync"
 # description = "Automatic pairing of filament profiles based on AFC lane data with integrated config UI"
-# version = "1.5.0-beta.20-diag.17"
+# version = "1.5.0-beta.20-diag.18"
 # ///
 
 import orca
@@ -42,7 +42,7 @@ _live_estimate_cache = {}
 _progress_lock = threading.RLock()
 _nozzle_lock = threading.RLock()
 _extruders = ExtruderRegistry(USER_CONFIG_DIR)
-PLUGIN_VERSION = "1.5.0-beta.20-diag.17"
+PLUGIN_VERSION = "1.5.0-beta.20-diag.18"
 # Hosts captured when permissions are requested; saving a new host does not grant access.
 _declared_http_hosts = set()
 SETTINGS_SCHEMA_VERSION = 1
@@ -364,6 +364,34 @@ def _history_checkpoint(registry, printer_ip):
         return {"last_processed_end_time": newest["end_time"],
                 "last_processed_job_id": newest["job_key"].split(":", 1)[-1]}
     return None
+
+
+def _initial_nozzle_history_checkpoint(registry, printer_ip, ordered):
+    """Find a safe first-install boundary without skipping trackable jobs.
+
+    The first recorded physical-nozzle assignment is the earliest instant at
+    which this registry could attribute a print. Only terminal jobs which
+    FINISHED strictly before it are unambiguously pre-tracking. An overlapping
+    job must remain blocked for investigation, not silently discarded.
+    Existing checkpoints and previously credited jobs are never reset.
+    """
+    if _history_checkpoint(registry, printer_ip) is not None:
+        return None
+    assignment_times = [
+        event["time"] for event in registry.get("assignment_history", [])
+        if isinstance(event, dict) and event.get("printer_ip") == printer_ip
+        and type(event.get("time")) in (int, float)
+        and math.isfinite(event["time"])
+    ]
+    if not assignment_times:
+        return None
+    first_assignment = min(assignment_times)
+    historical = [job for job in ordered if job["end_time"] < first_assignment]
+    if not historical:
+        return None
+    last = historical[-1]  # ordered by (end_time, job_id)
+    return {"last_processed_end_time": last["end_time"],
+            "last_processed_job_id": str(last["job_id"])}
 
 
 def _checkpoint_after(job, checkpoint):
@@ -779,6 +807,22 @@ def update_nozzle_usage_from_history(printer_ip):
                       and isinstance(j.get("start_time"), (int, float))
                       and j.get("job_id") and isinstance(j.get("filename"), str)),
                      key=lambda j: (j["end_time"], str(j["job_id"])))
+    # On a fresh installation, obsolete terminal jobs must not prevent the
+    # first trackable job from being credited. Establish a per-printer baseline
+    # only for jobs ending BEFORE the first recorded nozzle assignment.
+    # Persist the boundary atomically and never replace an existing checkpoint.
+    with _nozzle_lock:
+        registry = read_nozzle_registry()
+        if _history_checkpoint(registry, printer_ip) is None:
+            baseline = _initial_nozzle_history_checkpoint(registry, printer_ip, ordered)
+            if baseline is not None:
+                registry.setdefault("history_checkpoints", {})[printer_ip] = baseline
+                write_nozzle_registry(registry)
+                checkpoint = baseline
+                debug_event("INFO", "nozzle_history_baseline_initialized",
+                            printer_ip=printer_ip,
+                            last_job_id=baseline["last_processed_job_id"],
+                            last_end_time=baseline["last_processed_end_time"])
     if checkpoint and ordered and (ordered[0]["end_time"], str(ordered[0]["job_id"])) > (checkpoint["last_processed_end_time"], str(checkpoint["last_processed_job_id"])):
         # The last 50 history records do not contain the checkpoint. This is
         # normal for busy printers, but cannot prove no jobs fell off the list.
@@ -1090,7 +1134,7 @@ class _ApplyStatusHandler(BaseHTTPRequestHandler):
                 # Orca documents path/query/port URLs as exact-URL grants.
                 # This is a permission probe only, NOT a Spoolman health check.
                 probe = f"{parsed.scheme}://{parsed.hostname}"
-                req = urllib.request.Request(probe, headers={"User-Agent": "FFZSync/1.5.0-beta.20-diag.17"})
+                req = urllib.request.Request(probe, headers={"User-Agent": "FFZSync/1.5.0-beta.20-diag.18"})
                 outcome = "reachable"
                 try:
                     with urllib.request.urlopen(req, timeout=3) as response:
@@ -1135,7 +1179,7 @@ class _ApplyStatusHandler(BaseHTTPRequestHandler):
                     raise ValueError("Invalid printer host")
                 target = "http://" + parsed.hostname + ":7125/server/database/item?namespace=lane_data"
                 debug_event("INFO", "printer_access_probe_requested", host=parsed.hostname)
-                req = urllib.request.Request(target, headers={"User-Agent": "FFZ Sync/1.5.0-beta.20-diag.17"})
+                req = urllib.request.Request(target, headers={"User-Agent": "FFZ Sync/1.5.0-beta.20-diag.18"})
                 outcome = "reachable"
                 try:
                     with urllib.request.urlopen(req, timeout=3) as response:
