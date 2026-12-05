@@ -3,7 +3,7 @@ import math
 # [tool.orcaslicer.plugin]
 # name = "FFZ Sync"
 # description = "Automatic pairing of filament profiles based on AFC lane data with integrated config UI"
-# version = "1.5.0-beta.20-diag.18"
+# version = "1.5.0-beta.20-diag.19"
 # ///
 
 import orca
@@ -42,7 +42,7 @@ _live_estimate_cache = {}
 _progress_lock = threading.RLock()
 _nozzle_lock = threading.RLock()
 _extruders = ExtruderRegistry(USER_CONFIG_DIR)
-PLUGIN_VERSION = "1.5.0-beta.20-diag.18"
+PLUGIN_VERSION = "1.5.0-beta.20-diag.19"
 # Hosts captured when permissions are requested; saving a new host does not grant access.
 _declared_http_hosts = set()
 SETTINGS_SCHEMA_VERSION = 1
@@ -1134,7 +1134,7 @@ class _ApplyStatusHandler(BaseHTTPRequestHandler):
                 # Orca documents path/query/port URLs as exact-URL grants.
                 # This is a permission probe only, NOT a Spoolman health check.
                 probe = f"{parsed.scheme}://{parsed.hostname}"
-                req = urllib.request.Request(probe, headers={"User-Agent": "FFZSync/1.5.0-beta.20-diag.18"})
+                req = urllib.request.Request(probe, headers={"User-Agent": "FFZSync/1.5.0-beta.20-diag.19"})
                 outcome = "reachable"
                 try:
                     with urllib.request.urlopen(req, timeout=3) as response:
@@ -1179,7 +1179,7 @@ class _ApplyStatusHandler(BaseHTTPRequestHandler):
                     raise ValueError("Invalid printer host")
                 target = "http://" + parsed.hostname + ":7125/server/database/item?namespace=lane_data"
                 debug_event("INFO", "printer_access_probe_requested", host=parsed.hostname)
-                req = urllib.request.Request(target, headers={"User-Agent": "FFZ Sync/1.5.0-beta.20-diag.18"})
+                req = urllib.request.Request(target, headers={"User-Agent": "FFZ Sync/1.5.0-beta.20-diag.19"})
                 outcome = "reachable"
                 try:
                     with urllib.request.urlopen(req, timeout=3) as response:
@@ -1733,18 +1733,98 @@ def _unique_existing_preset(bundle, desired):
     return None
 
 
-def vendor_material_preset(vendor, material, subtype, mapping):
-    if not vendor or _match_key(vendor) in ("generic", "unknown", "none"):
-        return None
+def _preset_name_parts(name):
+    """Split an Orca preset into material name, optional nozzle size and source."""
+    value = str(name or "").strip()
+    source_match = re.search(r"\\s+@(User|System|Orca)$", value, re.I)
+    source = source_match.group(1).casefold() if source_match else ""
+    if source_match:
+        value = value[:source_match.start()].rstrip()
+    diameter_match = re.search(
+        r"\\(\\s*(\\d+(?:[.,]\\d+)?)\\s*(?:mm)?\\s*\\)", value, re.I
+    )
+    diameter = None
+    if diameter_match:
+        try:
+            diameter = float(diameter_match.group(1).replace(",", "."))
+        except (TypeError, ValueError, OverflowError):
+            diameter = None
+        value = (value[:diameter_match.start()] + value[diameter_match.end():]).strip()
+    source_rank = 1 if source in ("system", "orca") else 0
+    user_suffix_rank = 0 if source == "user" else 1
+    return value, diameter, source_rank, user_suffix_rank
+
+
+def _coerce_nozzle_diameters(value):
+    """Convert Orca's active printer nozzle_diameter option to finite mm values."""
+    if hasattr(value, "value"):
+        try:
+            value = value.value
+        except Exception:
+            pass
+    if isinstance(value, (list, tuple)):
+        result = []
+        for item in value:
+            result.extend(_coerce_nozzle_diameters(item))
+        return result
+    if isinstance(value, bool) or value is None:
+        return []
+    if isinstance(value, (int, float)):
+        number = float(value)
+        return [number] if math.isfinite(number) and number > 0 else []
+    if isinstance(value, str):
+        numbers = re.findall(r"(?<![\\w.])(?:\\d+(?:[.,]\\d+)?|[.,]\\d+)", value)
+        result = []
+        for item in numbers:
+            try:
+                number = float(item.replace(",", "."))
+                if math.isfinite(number) and number > 0:
+                    result.append(number)
+            except (TypeError, ValueError, OverflowError):
+                continue
+        return result
+    return []
+
+
+def active_printer_nozzle_diameter(slot):
+    """Read the selected channel diameter from Orca's active printer preset only."""
     try:
-        return resolve_existing_preset(orca.host.preset_bundle(), str(vendor).strip()+" "+str(material).strip())
-    except RuntimeError as exc:
+        bundle = orca.host.preset_bundle()
+        current = getattr(bundle, "current_printer_preset", None)
+        preset = current() if callable(current) else None
+        if preset is None:
+            return None
+        for obj in (preset, bundle):
+            for method_name in ("config_value", "full_config_value"):
+                method = getattr(obj, method_name, None)
+                if not callable(method):
+                    continue
+                try:
+                    values = _coerce_nozzle_diameters(method("nozzle_diameter"))
+                except Exception:
+                    continue
+                index = int(slot) - 1
+                if 0 <= index < len(values):
+                    return values[index]
         return None
     except Exception:
         return None
 
 
-def map_material_to_orca_preset(vendor, material, subtype, filament_mapping=None):
+def vendor_material_preset(vendor, material, subtype, mapping, nozzle_diameter=None):
+    if not vendor or _match_key(vendor) in ("generic", "unknown", "none"):
+        return None
+    desired = str(vendor).strip() + " " + str(material).strip()
+    try:
+        return resolve_existing_preset(orca.host.preset_bundle(), desired, nozzle_diameter)
+    except RuntimeError:
+        return None
+    except Exception:
+        return None
+
+
+def map_material_to_orca_preset(vendor, material, subtype, filament_mapping=None,
+                                nozzle_diameter=None):
     mapping = filament_mapping if isinstance(filament_mapping, dict) else DEFAULT_FILAMENT_MAPPING
     mat = str(material or "").strip()
     if _match_key(mat) in ("", "unknown", "empty", "none"):
@@ -1753,7 +1833,7 @@ def map_material_to_orca_preset(vendor, material, subtype, filament_mapping=None
     for key in (_match_key(subtype), _match_key(str(vendor)+" "+mat)):
         if key in lookup and key != _match_key(mat):
             return lookup[key]
-    branded = vendor_material_preset(vendor, mat, subtype, mapping)
+    branded = vendor_material_preset(vendor, mat, subtype, mapping, nozzle_diameter)
     if branded:
         return branded
     return lookup.get(_match_key(mat), "Generic " + mat)
@@ -1786,44 +1866,67 @@ def apply_preset_to_slot(slot_number, target):
                                       else "no_change_observed")}
 
 
-def resolve_existing_preset(bundle, desired):
-    """Rank actual API names by exact spelling, then separator equivalence."""
+def resolve_existing_preset(bundle, desired, nozzle_diameter=None):
+    """Resolve an actual Orca preset with nozzle-aware source/material priority.
+
+    Priority: User + matching diameter, User without diameter, System/Orca +
+    matching diameter, System/Orca without diameter. Within each tier, exact
+    material spelling outranks hyphen/space normalization. Explicitly wrong
+    diameters are never selected. Ambiguity fails closed.
+    """
     if not desired or not str(desired).strip():
         raise RuntimeError("No preset mapping for this material; selection skipped")
-    def split(name):
-        match = re.search(r"\s+@(User|System|Orca)$", name, re.I)
-        return (_match_key(name[:match.start()] if match else name),
-                1 if match and match.group(1).lower() in ("system", "orca") else 0)
+
+    desired_base, desired_diameter, _, _ = _preset_name_parts(desired)
+    target_diameter = nozzle_diameter if nozzle_diameter is not None else desired_diameter
+    if target_diameter is not None:
+        try:
+            target_diameter = float(str(target_diameter).replace(",", "."))
+        except (TypeError, ValueError, OverflowError):
+            target_diameter = None
+        if target_diameter is not None and (not math.isfinite(target_diameter) or target_diameter <= 0):
+            target_diameter = None
+
     def normalized(name):
-        return re.sub(r"[-\s]+", "", name)
-    base, _ = split(str(desired))
+        return re.sub(r"[-\\s]+", "", _match_key(name))
+
     ranked = {}
     for name in dict.fromkeys(map(str, bundle.filaments.preset_names())):
-        candidate, source = split(name)
-        if candidate == base:
-            rank = source
-        elif normalized(candidate) == normalized(base):
-            rank = 2 + source
+        candidate_base, candidate_diameter, source_rank, user_suffix_rank = _preset_name_parts(name)
+        if _match_key(candidate_base) == _match_key(desired_base):
+            spelling_rank = 0
+        elif normalized(candidate_base) == normalized(desired_base):
+            spelling_rank = 1
         else:
             continue
-        if bundle.filaments.find_preset(name) is not None:
-            ranked.setdefault(rank, []).append(name)
+        if candidate_diameter is not None:
+            if target_diameter is None or not math.isclose(
+                    candidate_diameter, target_diameter, rel_tol=0.0, abs_tol=0.0005):
+                continue
+            diameter_rank = 0
+        else:
+            diameter_rank = 1
+        if bundle.filaments.find_preset(name) is None:
+            continue
+        rank = (source_rank, diameter_rank, spelling_rank, user_suffix_rank)
+        ranked.setdefault(rank, []).append(name)
+
     if ranked:
-        matches = ranked[min(ranked)]
-        explicit = [n for n in matches if n.lower().endswith(" @user")]
-        if len(explicit) == 1:
-            return explicit[0]
+        best_rank = min(ranked)
+        matches = ranked[best_rank]
         if len(matches) == 1:
             return matches[0]
         raise RuntimeError("Ambiguous Orca preset: " + str(desired))
-    raise RuntimeError("No available matching Orca preset; selection skipped: " + str(desired))
+    suffix = (f" for {target_diameter:g} mm nozzle" if target_diameter is not None else "")
+    raise RuntimeError("No available matching Orca preset" + suffix + "; selection skipped: " + str(desired))
 
 
 _unavailable_presets = set()
 def resolve_channel_preset(bundle, desired, slot):
-    key = (str(active_printer_identity()), slot, str(desired))
+    diameter = active_printer_nozzle_diameter(slot)
+    key = (str(active_printer_identity()), slot, str(desired), diameter)
     try:
-        target = resolve_existing_preset(bundle, desired)
+        target = resolve_existing_preset(bundle, desired, diameter)
     except RuntimeError as exc:
         if key not in _unavailable_presets:
             debug_event("WARN", "filament_preset_unavailable", slot="S"+str(slot), desired=desired, reason=str(exc), action="keep_current_selection")
@@ -2241,7 +2344,8 @@ def run_background_bridge(capability):
                                 mat, col, vendor, subtype = "PLA", "#B68A58", "Generic", "PLA-Wood"
 
                             mapped_preset = map_material_to_orca_preset(
-                                vendor, mat, subtype, filament_mapping
+                                vendor, mat, subtype, filament_mapping,
+                                active_printer_nozzle_diameter(i + 1)
                             )
 
                             try:
