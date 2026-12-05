@@ -1900,15 +1900,43 @@ def sync_orca_nozzle_diameters_from_registry(registry):
 
 
 def vendor_material_preset(vendor, material, subtype, mapping, nozzle_diameter=None):
+    """Resolve the manufacturer's own preset before considering generic mappings.
+
+    Return None only when no matching branded preset exists for this nozzle.
+    Return False when resolution is ambiguous or the Orca lookup itself failed;
+    callers must fail closed in those cases instead of silently choosing Generic.
+    """
     if not vendor or _match_key(vendor) in ("generic", "unknown", "none"):
         return None
     desired = str(vendor).strip() + " " + str(material).strip()
     try:
         return resolve_existing_preset(orca.host.preset_bundle(), desired, nozzle_diameter)
-    except RuntimeError:
-        return None
-    except Exception:
-        return None
+    except RuntimeError as exc:
+        reason = str(exc)
+        if reason.startswith("No available matching Orca preset"):
+            debug_event(
+                "WARN", "vendor_filament_preset_unavailable",
+                vendor=str(vendor), material=str(material), desired=desired,
+                nozzle_diameter=nozzle_diameter, reason=reason,
+                fallback="generic_material_preset"
+            )
+            return None
+        debug_event(
+            "WARN", "vendor_filament_preset_resolution_blocked",
+            vendor=str(vendor), material=str(material), desired=desired,
+            nozzle_diameter=nozzle_diameter, reason=reason,
+            action="keep_current_selection"
+        )
+        return False
+    except Exception as exc:
+        debug_event(
+            "ERROR", "vendor_filament_preset_lookup_failed",
+            vendor=str(vendor), material=str(material), desired=desired,
+            nozzle_diameter=nozzle_diameter,
+            error_type=type(exc).__name__, error=str(exc),
+            action="keep_current_selection"
+        )
+        return False
 
 
 def map_material_to_orca_preset(vendor, material, subtype, filament_mapping=None,
@@ -1918,12 +1946,20 @@ def map_material_to_orca_preset(vendor, material, subtype, filament_mapping=None
     if _match_key(mat) in ("", "unknown", "empty", "none"):
         return None
     lookup = {_match_key(k): str(v).strip() for k,v in mapping.items() if v}
+
+    # Manufacturer identity has priority over generic/custom material aliases.
+    # A configured generic mapping must never shadow a usable branded profile.
+    branded = vendor_material_preset(vendor, mat, subtype, mapping, nozzle_diameter)
+    if branded is False:
+        return None
+    if branded:
+        return branded
+
+    # Only after the branded preset is genuinely unavailable may explicit
+    # subtype/vendor aliases or the generic material fallback be considered.
     for key in (_match_key(subtype), _match_key(str(vendor)+" "+mat)):
         if key in lookup and key != _match_key(mat):
             return lookup[key]
-    branded = vendor_material_preset(vendor, mat, subtype, mapping, nozzle_diameter)
-    if branded:
-        return branded
     return lookup.get(_match_key(mat), "Generic " + mat)
 
 
