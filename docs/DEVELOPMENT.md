@@ -1,6 +1,6 @@
 # FFZ Sync — Development Guide
 
-**Version: 1.5.0-beta.20-diag.17**
+**Version: 1.5.0-beta.20-diag.20**
 
 Originally created and developed by **SnowmanDK**.
 
@@ -8,7 +8,7 @@ Originally created and developed by **SnowmanDK**.
 
 This document provides technical information for developers who wish to maintain, modify or continue the development of FFZ Sync.
 
-Active development by the original author has been discontinued.
+Development by the original author continues on a low-activity basis as time permits. There is no fixed release schedule, and response times or future support cannot be guaranteed.
 
 The complete source code is being made publicly available under the GNU General Public License v3.0 to allow further community development.
 
@@ -583,27 +583,16 @@ Syntax validation does not replace testing inside Orca Slicer.
 
 FFZ Sync uses separate human-readable and Python-compatible version identifiers.
 
-For diag.17:
+For diag.20:
 
 | Location | Version |
 |---|---|
-| FFZ Sync control panel | 1.5.0-beta.20-diag.17 |
-| Plugin metadata | 1.5.0-beta.20-diag.17 |
-| Python package metadata | 1.5.0b20.dev17 |
-| Release tag | v1.5.0-beta.20-diag.17 |
+| FFZ Sync control panel | 1.5.0-beta.20-diag.20 |
+| Plugin metadata (`FFZSync/config.json`) | 1.5.0-beta.20-diag.20 |
+| Python package metadata | 1.5.0b20.dev20 |
+| Release tag | v1.5.0-beta.20-diag.20 |
 
-The Python package version must comply with PEP 440.
-
-For a hypothetical diag.18 release:
-
-| Location | Version |
-|---|---|
-| FFZ Sync control panel | 1.5.0-beta.20-diag.18 |
-| Plugin metadata | 1.5.0-beta.20-diag.18 |
-| Python package metadata | 1.5.0b20.dev18 |
-| Release tag | v1.5.0-beta.20-diag.18 |
-
-This is a versioning example only. Diag.18 was not implemented by the original author.
+The Python package version must comply with PEP 440. Previous diag.17–diag.19 identifiers in this guide describe historical builds and must not be used for diag.20 packaging.
 
 When preparing a new release, search the complete source tree for previous version identifiers and update all applicable references.
 
@@ -625,10 +614,10 @@ python -m pip wheel . --no-deps --wheel-dir dist
 
 The resulting WHL file should be placed in the `dist` directory.
 
-For the original diag.17 version, the expected filename is:
+For diag.20, the expected filename is:
 
 ```text
-ffzsync-1.5.0b20.dev17-py3-none-any.whl
+ffzsync-1.5.0b20.dev20-py3-none-any.whl
 ```
 
 The actual filename is generated from Python package metadata.
@@ -642,7 +631,7 @@ A WHL file is a ZIP-format archive.
 Inspect its contents using:
 
 ```bash
-python -m zipfile -l dist/ffzsync-1.5.0b20.dev17-py3-none-any.whl
+python -m zipfile -l dist/ffzsync-1.5.0b20.dev20-py3-none-any.whl
 ```
 
 Verify that the archive includes the required runtime files:
@@ -676,7 +665,7 @@ A complete FFZ Sync release should provide both:
 The original experimental source archive naming convention is:
 
 ```text
-FFZ_Sync_1.5.0-beta.20-diag.17_Experimental_Source.zip
+FFZ_Sync_1.5.0-beta.20-diag.20_Experimental_Source.zip
 ```
 
 The complete source archive should include:
@@ -816,7 +805,7 @@ The final version built by the original author was:
 
 **1.5.0-beta.20-diag.17**
 
-The planned diag.18 improvements were not completed.
+The first-install history baseline fix was implemented in diag.18. The remaining maintenance improvements originally planned for diag.18 are still outstanding and are documented in [Known Issues](../KNOWN_ISSUES.md).
 
 Future developers should first address the P0 history checkpoint initialization defect, then review the documented maintenance baseline issues, printer lifetime limitations, Spoolman connection test discrepancy and additional hardware compatibility requirements. See the [Development Roadmap](ROADMAP.md) for suggested priorities.
 
