@@ -1899,38 +1899,57 @@ def sync_orca_nozzle_diameters_from_registry(registry):
             "transaction_selection_changed": bool(getattr(commit, "selection_changed", False))}
 
 
+_vendor_preset_log_state = {}
+
+
 def vendor_material_preset(vendor, material, subtype, mapping, nozzle_diameter=None):
     """Resolve the manufacturer's own preset before considering generic mappings.
 
     Return None only when no matching branded preset exists for this nozzle.
     Return False when resolution is ambiguous or the Orca lookup itself failed;
     callers must fail closed in those cases instead of silently choosing Generic.
+    Repeated polling of the same unresolved state is logged only once. A changed
+    failure reason, printer, nozzle diameter, or a successful resolution resets it.
     """
     if not vendor or _match_key(vendor) in ("generic", "unknown", "none"):
         return None
     desired = str(vendor).strip() + " " + str(material).strip()
+    state_key = (str(active_printer_identity()), _match_key(vendor),
+                 _match_key(material), nozzle_diameter)
+
+    def log_state(level, event, signature, **details):
+        if _vendor_preset_log_state.get(state_key) != signature:
+            debug_event(level, event, **details)
+            _vendor_preset_log_state[state_key] = signature
+
     try:
-        return resolve_existing_preset(orca.host.preset_bundle(), desired, nozzle_diameter)
+        resolved = resolve_existing_preset(orca.host.preset_bundle(), desired, nozzle_diameter)
+        _vendor_preset_log_state.pop(state_key, None)
+        return resolved
     except RuntimeError as exc:
         reason = str(exc)
         if reason.startswith("No available matching Orca preset"):
-            debug_event(
+            log_state(
                 "WARN", "vendor_filament_preset_unavailable",
+                ("unavailable", reason),
                 vendor=str(vendor), material=str(material), desired=desired,
                 nozzle_diameter=nozzle_diameter, reason=reason,
                 fallback="generic_material_preset"
             )
             return None
-        debug_event(
+        log_state(
             "WARN", "vendor_filament_preset_resolution_blocked",
+            ("blocked", reason),
             vendor=str(vendor), material=str(material), desired=desired,
             nozzle_diameter=nozzle_diameter, reason=reason,
             action="keep_current_selection"
         )
         return False
     except Exception as exc:
-        debug_event(
+        reason = f"{type(exc).__name__}: {exc}"
+        log_state(
             "ERROR", "vendor_filament_preset_lookup_failed",
+            ("error", reason),
             vendor=str(vendor), material=str(material), desired=desired,
             nozzle_diameter=nozzle_diameter,
             error_type=type(exc).__name__, error=str(exc),
