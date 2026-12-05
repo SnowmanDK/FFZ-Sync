@@ -9,7 +9,7 @@ from types import SimpleNamespace
 SOURCE = Path(__file__).resolve().parents[1] / "FFZSync" / "__init__.py"
 NAMES = {
     "_match_key", "_preset_name_parts", "_coerce_nozzle_diameters",
-    "resolve_existing_preset",
+    "_parse_decimal_input", "_registry_nozzle_diameters", "resolve_existing_preset",
 }
 TREE = ast.parse(SOURCE.read_text(encoding="utf-8"))
 FUNCTIONS = [node for node in TREE.body
@@ -101,6 +101,36 @@ class NozzleAwareResolverTests(unittest.TestCase):
         coerce = NS["_coerce_nozzle_diameters"]
         self.assertEqual(coerce([0.4, "0,25", 0.6]), [0.4, 0.25, 0.6])
         self.assertEqual(coerce("0.4; 0.25; 0.6"), [0.4, 0.25, 0.6])
+
+    def test_registry_diameters_overlay_the_matching_orca_channels(self):
+        registry = {
+            "nozzles": [
+                {"id": "a", "diameter": 0.4},
+                {"id": "b", "diameter": "0,6"},
+                {"id": "c", "diameter": 0.25},
+            ],
+            "assignments": {"S1": "a", "S2": "b", "S3": "c"},
+        }
+        result = NS["_registry_nozzle_diameters"](registry, [0.4, 0.25, 0.4, 0.8])
+        self.assertEqual(result, [0.4, 0.6, 0.25, 0.8])
+
+    def test_registry_does_not_invent_a_diameter_for_an_unassigned_slot(self):
+        registry = {"nozzles": [], "assignments": {}}
+        self.assertEqual(
+            NS["_registry_nozzle_diameters"](registry, [0.4, 0.25, 0.6, 0.8]),
+            [0.4, 0.25, 0.6, 0.8],
+        )
+
+    def test_registry_rejects_missing_assigned_nozzle(self):
+        registry = {"nozzles": [], "assignments": {"S2": "missing"}}
+        with self.assertRaisesRegex(RuntimeError, "S2"):
+            NS["_registry_nozzle_diameters"](registry, [0.4, 0.25, 0.6, 0.8])
+
+    def test_registry_requires_four_physical_channels(self):
+        with self.assertRaisesRegex(RuntimeError, "four physical channels"):
+            NS["_registry_nozzle_diameters"](
+                {"nozzles": [], "assignments": {}}, [0.4, 0.25, 0.6]
+            )
 
 
 if __name__ == "__main__":
