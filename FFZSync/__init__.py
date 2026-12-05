@@ -418,6 +418,7 @@ def update_nozzle_registry(request):
     action = request.get("action")
     hours_correction = None
     assignment_change = None
+    sync_nozzle_profile = False
     with _nozzle_lock:
         data = read_nozzle_registry()
         nozzles = data["nozzles"]
@@ -451,8 +452,12 @@ def update_nozzle_registry(request):
             if not 0 <= hours:
                 raise ValueError("Invalid nozzle hours")
             old_hours = float(nozzle.get("hours", 0))
+            old_diameter = float(nozzle.get("diameter", 0))
             new_hours = round(float(hours), 4)
             nozzle.update(name=name.strip(), diameter=diameter, hours=new_hours)
+            if (nozzle["id"] in assignments.values()
+                    and not math.isclose(old_diameter, diameter, rel_tol=0.0, abs_tol=1e-9)):
+                sync_nozzle_profile = True
             if new_hours != old_hours:
                 hours_correction = (nozzle["id"], old_hours, new_hours)
         elif action == "assign":
@@ -482,6 +487,7 @@ def update_nozzle_registry(request):
                 "previous_nozzle_id": previous_id,
                 "new_nozzle_id": nozzle_id,
             }
+            sync_nozzle_profile = nozzle_id is not None
         elif action in ("service_interval", "record_service"):
             nozzle = next((n for n in nozzles if n.get("id") == request.get("id") and not n.get("archived")), None)
             if nozzle is None:
@@ -515,6 +521,20 @@ def update_nozzle_registry(request):
         debug_event("INFO", "nozzle_assignment_changed", **assignment_change)
     else:
         debug_event("INFO", "nozzle_registry_updated", action=action)
+    if sync_nozzle_profile:
+        try:
+            sync_result = sync_orca_nozzle_diameters_from_registry(data)
+            debug_event("INFO", "orca_nozzle_profile_synced", **sync_result)
+            service = _active_core_service
+            if service is not None and sync_result.get("changed"):
+                service.nozzle_sync_pending = True
+                service.settings_changed_event.set()
+        except Exception as exc:
+            # The FFZ registry remains authoritative. Never start filament sync
+            # when Orca rejected the corresponding printer-preset update.
+            debug_event("ERROR", "orca_nozzle_profile_sync_failed",
+                        error=f"{type(exc).__name__}: {exc}",
+                        auto_filament_sync_skipped=True)
     return data
 
 
@@ -1811,6 +1831,74 @@ def active_printer_nozzle_diameter(slot):
         return None
 
 
+def _registry_nozzle_diameters(registry, current_values):
+    """Overlay assigned FFZ nozzle diameters onto Orca's existing channel vector."""
+    values = list(_coerce_nozzle_diameters(current_values))
+    if len(values) < 4:
+        raise RuntimeError(
+            f"Orca printer preset exposes {len(values)} nozzle diameters; four physical channels are required"
+        )
+    nozzles = {str(item.get("id")): item for item in registry.get("nozzles", [])
+               if isinstance(item, dict) and item.get("id") is not None}
+    assignments = registry.get("assignments", {})
+    if not isinstance(assignments, dict):
+        raise RuntimeError("FFZ nozzle assignments are invalid")
+    for index in range(4):
+        nozzle_id = assignments.get(f"S{index + 1}")
+        if nozzle_id is None:
+            # An empty registry slot has no physical diameter to apply. Preserve
+            # Orca's current value rather than inventing a nozzle specification.
+            continue
+        nozzle = nozzles.get(str(nozzle_id))
+        if nozzle is None:
+            raise RuntimeError(f"Assigned FFZ nozzle for S{index + 1} is missing")
+        diameter = _parse_decimal_input(nozzle.get("diameter"))
+        if not 0.1 <= diameter <= 2.0:
+            raise RuntimeError(f"Assigned FFZ nozzle for S{index + 1} has an invalid diameter")
+        values[index] = diameter
+    return values
+
+
+def sync_orca_nozzle_diameters_from_registry(registry):
+    """Apply FFZ's assigned physical nozzle sizes to Orca's active printer preset."""
+    bundle = orca.host.preset_bundle()
+    current_fn = getattr(bundle, "current_printer_preset", None)
+    current_preset = current_fn() if callable(current_fn) else None
+    if current_preset is None:
+        raise RuntimeError("Orca has no active printer preset")
+    current_values = _coerce_nozzle_diameters(current_preset.config_value("nozzle_diameter"))
+    target_values = _registry_nozzle_diameters(registry, current_values)
+    if len(current_values) != len(target_values):
+        raise RuntimeError("Orca nozzle vector changed while preparing the update")
+    changed = [i for i, (old, new) in enumerate(zip(current_values, target_values))
+               if not math.isclose(old, new, rel_tol=0.0, abs_tol=1e-6)]
+    if not changed:
+        return {"changed": False, "printer_preset": str(current_preset.name),
+                "nozzle_diameters": target_values, "changed_slots": []}
+
+    transaction = orca.host.preset.printer.begin_update()
+    transaction.set("nozzle_diameter", ",".join(format(value, ".12g") for value in target_values))
+    commit = transaction.commit()
+
+    verified_bundle = orca.host.preset_bundle()
+    verified_fn = getattr(verified_bundle, "current_printer_preset", None)
+    verified_preset = verified_fn() if callable(verified_fn) else None
+    if verified_preset is None:
+        raise RuntimeError("Orca active printer preset disappeared after nozzle update")
+    verified_values = _coerce_nozzle_diameters(verified_preset.config_value("nozzle_diameter"))
+    if (len(verified_values) != len(target_values)
+            or any(not math.isclose(actual, expected, rel_tol=0.0, abs_tol=1e-6)
+                   for actual, expected in zip(verified_values, target_values))):
+        raise RuntimeError(
+            f"Orca nozzle update verification failed: expected {target_values}, got {verified_values}"
+        )
+    return {"changed": True, "printer_preset": str(verified_preset.name),
+            "previous_printer_preset": str(current_preset.name),
+            "nozzle_diameters": verified_values,
+            "changed_slots": [f"S{i + 1}" for i in changed],
+            "transaction_selection_changed": bool(getattr(commit, "selection_changed", False))}
+
+
 def vendor_material_preset(vendor, material, subtype, mapping, nozzle_diameter=None):
     if not vendor or _match_key(vendor) in ("generic", "unknown", "none"):
         return None
@@ -2197,6 +2285,18 @@ def run_background_bridge(capability):
 
         printer_name, printer_ip = active_printer_identity()
         printer_identity = (printer_name, printer_ip)
+        if getattr(capability, "nozzle_sync_pending", False):
+            capability.nozzle_sync_pending = False
+            if auto_enabled and profile_sync_enabled:
+                profile_sync_identity = printer_identity
+                profile_sync_started = time.monotonic()
+                profile_sync_ready_polls = 0
+                profile_sync_last_reason = None
+                debug_event("INFO", "nozzle_change_profile_sync_queued",
+                            printer=printer_name, reason="ffz_nozzle_registry_changed")
+            else:
+                debug_event("INFO", "nozzle_change_profile_sync_skipped",
+                            reason="auto_apply_or_spoolman_not_enabled")
         status_update["printer_name"] = printer_name or ""
         status_update["printer_ip"] = printer_ip or ""
         if last_printer_identity is not None and printer_identity != last_printer_identity:
@@ -2710,6 +2810,7 @@ class FFZSyncCapability(orca.script.ScriptPluginCapabilityBase):
         self._migration_lock = threading.RLock()
         self.stop_event = threading.Event()
         self.settings_changed_event = threading.Event()
+        self.nozzle_sync_pending = False
         self.bg_thread = None
         self.apply_status_server = None
         self._stopping = False
