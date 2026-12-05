@@ -148,7 +148,7 @@ class NozzleAwareResolverTests(unittest.TestCase):
     def test_branded_profile_precedes_generic_and_custom_alias(self):
         global BUNDLE
         names = [
-            "Flashforge PLA-HS (0.6) @System",
+            "Flashforge PLA-HS (0.6) @User",
             "Generic PLA-HS (0.6) @System",
         ]
         BUNDLE = bundle(names)
@@ -171,14 +171,10 @@ class NozzleAwareResolverTests(unittest.TestCase):
         result = NS["map_material_to_orca_preset"](
             "Flashforge", "PLA-HS", "PLA-HS", {}, 0.6
         )
-        self.assertEqual(result, "Generic PLA-HS")
-        self.assertEqual(
-            NS["resolve_existing_preset"](BUNDLE, result, 0.6),
-            "Generic PLA-HS (0.6) @System"
-        )
-        self.assertEqual(EVENTS[0][0][1], "vendor_filament_preset_unavailable")
-        self.assertIn("0.6 mm nozzle", EVENTS[0][1]["reason"])
-        self.assertEqual(EVENTS[0][1]["fallback"], "generic_material_preset")
+        self.assertEqual(result, "Generic PLA-HS (0.6) @System")
+        self.assertEqual(EVENTS[0][0][1], "filament_preset_fallback")
+        self.assertEqual(EVENTS[0][1]["fallback_level"], 5)
+        self.assertFalse(EVENTS[0][1]["exact_match"])
 
     def test_ambiguous_branded_match_blocks_generic_fallback(self):
         global BUNDLE
@@ -203,10 +199,10 @@ class NozzleAwareResolverTests(unittest.TestCase):
             result = NS["map_material_to_orca_preset"](
                 "Flashforge", "PLA-HS", "PLA-HS", {}, 0.6
             )
-            self.assertEqual(result, "Generic PLA-HS")
+            self.assertIsNone(result)
         vendor_warnings = [
             event for event in EVENTS
-            if event[0][1] == "vendor_filament_preset_unavailable"
+            if event[0][1] == "filament_preset_fallback_unavailable"
         ]
         self.assertEqual(len(vendor_warnings), 1)
 
@@ -215,11 +211,11 @@ class NozzleAwareResolverTests(unittest.TestCase):
         BUNDLE = bundle(["Flashforge PLA-HS (0.25) @System"])
         NS["map_material_to_orca_preset"]("Flashforge", "PLA-HS", "PLA-HS", {}, 0.6)
         self.assertEqual(len(EVENTS), 1)
-        BUNDLE = bundle(["Flashforge PLA-HS (0.6) @System"])
+        BUNDLE = bundle(["Flashforge PLA-HS (0.6) @User"])
         result = NS["map_material_to_orca_preset"](
             "Flashforge", "PLA-HS", "PLA-HS", {}, 0.6
         )
-        self.assertEqual(result, "Flashforge PLA-HS (0.6) @System")
+        self.assertEqual(result, "Flashforge PLA-HS (0.6) @User")
         self.assertEqual(len(EVENTS), 1)
         self.assertEqual(NS["_vendor_preset_log_state"], {})
 
