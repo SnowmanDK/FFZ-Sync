@@ -283,6 +283,40 @@ class NozzleAwareResolverTests(unittest.TestCase):
         self.assertEqual(resolve(BUNDLE, "Flashforge", "PLA-HS", 0.6),
                          ("Flashforge PLA-HS (0.40) @User", 3, "nearest_user_nozzle_diameter"))
 
+    def test_diag20_nylon_prefers_generic_nylon_then_pa(self):
+        global BUNDLE
+        resolve = NS["resolve_filament_fallback"]
+
+        # A Nylon system preset must win over the PA alias.
+        BUNDLE = bundle(
+            ["Generic PA @System", "Generic Nylon @System"],
+            {"Generic PA @System": "system", "Generic Nylon @System": "system"},
+        )
+        self.assertEqual(
+            resolve(BUNDLE, "CCTREE", "Nylon", 0.25),
+            ("Generic Nylon @System", 5, "system_generic_material_fallback"),
+        )
+
+        # If Generic Nylon is absent, PA is the compatibility fallback.
+        BUNDLE = bundle(
+            ["Generic PA @System"],
+            {"Generic PA @System": "system"},
+        )
+        self.assertEqual(
+            resolve(BUNDLE, "CCTREE", "Nylon", 0.25),
+            ("Generic PA @System", 6, "system_generic_material_fallback"),
+        )
+
+        # PA input does not reverse the requested Nylon-first lookup.
+        BUNDLE = bundle(
+            ["Generic PA @System"],
+            {"Generic PA @System": "system"},
+        )
+        self.assertEqual(
+            resolve(BUNDLE, "CCTREE", "PA", 0.25),
+            ("Generic PA @System", 5, "system_generic_material_fallback"),
+        )
+
     def test_diag20_generic_system_hs_precedes_system_pla(self):
         global BUNDLE
         BUNDLE = bundle(["Generic PLA @System", "Generic PLA-HS @System"])
