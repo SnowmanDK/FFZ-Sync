@@ -188,7 +188,7 @@ class NozzleAwareResolverTests(unittest.TestCase):
         )
         self.assertEqual(result, "Generic PLA-HS (0.6) @System")
         self.assertEqual(EVENTS[0][0][1], "filament_preset_fallback")
-        self.assertEqual(EVENTS[0][1]["fallback_level"], 5)
+        self.assertEqual(EVENTS[0][1]["fallback_level"], 6)
         self.assertFalse(EVENTS[0][1]["exact_match"])
 
     def test_ambiguous_branded_match_blocks_generic_fallback(self):
@@ -258,7 +258,7 @@ class NozzleAwareResolverTests(unittest.TestCase):
         b = bundle(names, {"Generic PLA-HS": "system"})
         self.assertEqual(
             NS["resolve_filament_fallback"](b, "Flashforge", "PLA-HS", 0.6),
-            ("Generic PLA-HS", 5, "system_generic_material_fallback"),
+            ("Generic PLA-HS", 6, "system_generic_material_fallback"),
         )
 
     def test_diag20_preserves_exact_system_before_normalized_user(self):
@@ -311,7 +311,7 @@ class NozzleAwareResolverTests(unittest.TestCase):
         names.remove("Flashforge PLA-HS @User")
         BUNDLE = bundle(names)
         self.assertEqual(resolve(BUNDLE, "Flashforge", "PLA-HS", 0.6),
-                         ("Flashforge PLA-HS (0.40) @User", 3, "nearest_user_nozzle_diameter"))
+                         ("Flashforge PLA-HS (0.40) @User", 5, "nearest_user_nozzle_diameter"))
 
     def test_diag20_nylon_prefers_generic_nylon_then_pa(self):
         global BUNDLE
@@ -324,7 +324,7 @@ class NozzleAwareResolverTests(unittest.TestCase):
         )
         self.assertEqual(
             resolve(BUNDLE, "CCTREE", "Nylon", 0.25),
-            ("Generic Nylon @System", 5, "system_generic_material_fallback"),
+            ("Generic Nylon @System", 6, "system_generic_material_fallback"),
         )
 
         # If Generic Nylon is absent, PA is the compatibility fallback.
@@ -334,7 +334,7 @@ class NozzleAwareResolverTests(unittest.TestCase):
         )
         self.assertEqual(
             resolve(BUNDLE, "CCTREE", "Nylon", 0.25),
-            ("Generic PA @System", 6, "system_generic_material_fallback"),
+            ("Generic PA @System", 7, "system_generic_material_fallback"),
         )
 
         # PA input does not reverse the requested Nylon-first lookup.
@@ -344,7 +344,7 @@ class NozzleAwareResolverTests(unittest.TestCase):
         )
         self.assertEqual(
             resolve(BUNDLE, "CCTREE", "PA", 0.25),
-            ("Generic PA @System", 5, "system_generic_material_fallback"),
+            ("Generic PA @System", 6, "system_generic_material_fallback"),
         )
 
     def test_diag20_generic_system_hs_precedes_system_pla(self):
