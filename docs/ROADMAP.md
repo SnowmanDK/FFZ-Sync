@@ -57,11 +57,11 @@ Incorrectly resetting or duplicating these values can significantly reduce the u
 
 **Status:** Fixed in diag.18 — verified on Creator 5 Pro
 
-A historical job predating physical nozzle assignment can block chronological history processing indefinitely. The scanner stops when reliable assignment coverage or a valid G-code estimate is unavailable. Consequently, newer completed jobs may never be credited to either nozzle or extruder lifetime, even when live estimates are displayed correctly.
+A historical job predating physical nozzle assignment can block chronological history processing indefinitely. The original diag.17 scanner could stop when reliable assignment coverage or a valid G-code estimate was unavailable, preventing newer completed jobs from being credited even when live estimates were displayed.
 
-A clean installation on a Creator 5 Pro reproduced this defect. A manually established checkpoint at the last completed job before tracking began allowed the next four-tool print to be registered. Restarting did not duplicate the credit, and a second four-tool print was registered automatically. Its provisional and final per-tool estimates agreed. These tests validate the workaround, not an automatic fix.
+The clean-install baseline handling was corrected in diag.18. On the Creator 5 Pro, a fresh installation established its baseline automatically, registered subsequent jobs and avoided duplicate credit after restart. Further validation on other printer models and legacy installations remains useful.
 
-See [Known Issues](../KNOWN_ISSUES.md) for the manual workaround and its precautions.
+See [Known Issues](../KNOWN_ISSUES.md) for the verified fix scope and remaining precautions.
 
 #### Requirements
 
