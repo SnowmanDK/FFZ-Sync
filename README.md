@@ -172,14 +172,14 @@ Always verify filament assignments before starting a print.
 
 FFZ Sync uses the following matching priority for manufacturer-specific filament presets:
 
-1. Exact user preset.
-2. Exact system preset.
-3. Normalized user preset.
-4. Normalized system preset.
+1. Exact User preset.
+2. Exact System preset.
+3. Normalized User preset.
+4. Normalized System preset.
 
-Normalization accommodates supported naming variations, including hyphens.
+Normalization accommodates supported naming variations, including hyphens. When a preset name omits its source suffix, FFZ Sync checks Orca's preset metadata to distinguish User from System/Orca presets.
 
-If no manufacturer-specific match is available, generic presets of the same material type may be considered using the same priority.
+The active Orca printer preset supplies the nozzle diameter. If no exact branded diameter is available, FFZ Sync may use the nearest available branded User diameter as a documented fallback. Generic fallback is restricted to suitable System/Orca presets and avoids profiles declaring a different nozzle diameter. Nylon prefers Generic Nylon and can fall back to Generic PA when no Nylon profile exists.
 
 Unknown materials must not silently fall back to PLA.
 
@@ -259,7 +259,7 @@ The first-install history baseline fix was implemented in diag.18. Other mainten
 
 ### Validation on the Creator 5 Pro
 
-Clean-install testing with Orca Slicer 2.5.3 verified plugin activation, component-only operation, Spoolman setup, manual synchronization, Auto Apply, spool weight editing, nozzle assignment and service history, and live nozzle and extruder estimates. After applying the history checkpoint workaround, permanent usage registration was verified for a four-color print, followed by a restart with no new nozzle usage records and a second automatically recorded four-color print. The initial extruder service baseline and Spoolman Test Connection issues remain unresolved. These results do not establish compatibility with other printer models or all print scenarios.
+Clean-install testing with Orca Slicer 2.5.3 verified plugin activation, component-only operation, Spoolman setup, manual synchronization, Auto Apply, spool weight editing, nozzle assignment and service history, and live nozzle and extruder estimates. The diag.18 first-install history baseline fix was verified on the Creator 5 Pro. Diag.20 hardware tests verified preservation of existing startup profiles, nearest branded nozzle-diameter fallback, restoration of an exact nozzle profile, Generic PETG System selection and Nylon-to-Generic PA fallback. The initial Feed Motor Gear baseline and Spoolman Test Connection issues remain unresolved. These results do not establish compatibility with other printer models or all print scenarios.
 
 ## Configuration and Data Storage
 
