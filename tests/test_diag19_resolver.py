@@ -270,7 +270,7 @@ class NozzleAwareResolverTests(unittest.TestCase):
         b = bundle(names)
         self.assertEqual(
             NS["resolve_filament_fallback"](b, "Flashforge", "PLA-Silk", 0.4),
-            ("Flashforge PLA-Silk @System", 2, "exact_system_nozzle_match")
+            ("Flashforge PLA-Silk @System", 4, "system_preset_without_nozzle_annotation")
         )
 
     def test_diag20_exact_user_then_exact_system_then_normalized_user(self):
@@ -307,7 +307,7 @@ class NozzleAwareResolverTests(unittest.TestCase):
         names.remove("Flashforge PLA-HS (0.60) @User")
         BUNDLE = bundle(names)
         self.assertEqual(resolve(BUNDLE, "Flashforge", "PLA-HS", 0.6),
-                         ("Flashforge PLA-HS @User", 2, "user_preset_without_nozzle_annotation"))
+                         ("Flashforge PLA-HS @User", 3, "user_preset_without_nozzle_annotation"))
         names.remove("Flashforge PLA-HS @User")
         BUNDLE = bundle(names)
         self.assertEqual(resolve(BUNDLE, "Flashforge", "PLA-HS", 0.6),
@@ -352,12 +352,12 @@ class NozzleAwareResolverTests(unittest.TestCase):
         BUNDLE = bundle(["Generic PLA @System", "Generic PLA-HS @System"])
         self.assertEqual(
             NS["resolve_filament_fallback"](BUNDLE, "Flashforge", "PLA-HS", 0.6),
-            ("Generic PLA-HS @System", 5, "system_generic_material_fallback")
+            ("Generic PLA-HS @System", 6, "system_generic_material_fallback")
         )
         BUNDLE = bundle(["Generic PLA @System"])
         self.assertEqual(
             NS["resolve_filament_fallback"](BUNDLE, "Flashforge", "PLA-HS", 0.6),
-            ("Generic PLA @System", 6, "system_generic_material_fallback")
+            ("Generic PLA @System", 7, "system_generic_material_fallback")
         )
 
     def test_diag20_fallback_warning_is_deduplicated(self):
