@@ -1981,7 +1981,15 @@ def resolve_filament_fallback(bundle, vendor, material, nozzle_diameter):
             return selected, 2, "user_preset_without_nozzle_annotation"
         return selected, 3, "nearest_user_nozzle_diameter"
 
-    generic_bases = ["Generic " + material_name]
+    # Nylon is the primary material identity; PA is its compatibility alias.
+    # Always try Generic Nylon first, and only then Generic PA.
+    generic_materials = [material_name]
+    if _match_key(material_name) in ("nylon", "pa", "polyamide"):
+        if _match_key(material_name) == "nylon":
+            generic_materials.append("PA")
+        else:
+            generic_materials = [material_name]
+    generic_bases = ["Generic " + name for name in generic_materials]
     if _match_key(material_name) in ("pla-hs", "plahs"):
         generic_bases.append("Generic PLA")
     for fallback_index, generic_base in enumerate(generic_bases, start=5):
