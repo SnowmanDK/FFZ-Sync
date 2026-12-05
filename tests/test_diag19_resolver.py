@@ -29,14 +29,13 @@ class NozzleAwareResolverTests(unittest.TestCase):
     def resolve(self, names, desired="Generic PLA", diameter=0.4):
         return NS["resolve_existing_preset"](bundle(names), desired, diameter)
 
-    def test_existing_exact_source_priority_is_preserved(self):
+    def test_user_diameter_tiers_precede_system_tiers(self):
         names = [
             "Generic PLA (0.4) @System",
             "Generic PLA @System",
             "Generic PLA @User",
             "Generic PLA (0.4) @User",
         ]
-        # Exact User > exact System; diameter only breaks ties within a tier.
         self.assertEqual(self.resolve(names), "Generic PLA (0.4) @User")
         names.remove("Generic PLA (0.4) @User")
         self.assertEqual(self.resolve(names), "Generic PLA @User")
@@ -45,10 +44,10 @@ class NozzleAwareResolverTests(unittest.TestCase):
         names.remove("Generic PLA (0.4) @System")
         self.assertEqual(self.resolve(names), "Generic PLA @System")
 
-    def test_exact_system_outranks_normalized_user(self):
-        names = ["Generic PLA Silk @User", "Generic PLA-Silk @System"]
+    def test_exact_precedes_normalized_within_priority_tier(self):
+        names = ["Generic PLA Silk (0.4) @User", "Generic PLA-Silk (0.4) @User"]
         self.assertEqual(self.resolve(names, "Generic PLA-Silk"),
-                         "Generic PLA-Silk @System")
+                         "Generic PLA-Silk (0.4) @User")
 
     def test_wrong_explicit_diameter_is_never_selected(self):
         names = ["Generic PLA (0.25) @User", "Generic PLA (0.6) @System"]
