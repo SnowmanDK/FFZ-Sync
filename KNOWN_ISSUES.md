@@ -6,7 +6,7 @@ Originally created and developed by **SnowmanDK**.
 
 FFZ Sync is experimental software. This document describes known issues, technical limitations and functionality requiring further validation.
 
-Active development by the original author has been discontinued. The issues described below remain available for future community development.
+Development by the original author continues on a low-activity basis as time permits. The issues below remain open for future work or community contributions.
 
 ---
 
@@ -307,11 +307,11 @@ Automatic migration from older OrcAFC installations is not supported.
 
 ---
 
-## 16. Planned diag.18 Improvements
+## 16. Remaining Maintenance Improvements
 
-**Status:** Not implemented
+**Status:** Deferred — not included in diag.20
 
-The following improvements were planned but were not completed:
+The following maintenance improvements were originally planned for diag.18 but remain outstanding:
 
 - User-configurable printer commissioning date.
 - Improved automatic fan maintenance interval calculation.
