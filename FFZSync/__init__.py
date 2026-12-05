@@ -1900,7 +1900,7 @@ def sync_orca_nozzle_diameters_from_registry(registry):
 
 
 def resolve_filament_fallback(bundle, vendor, material, nozzle_diameter):
-    """Resolve the ordered nozzle-aware fallback chain to an actual Orca preset."""
+    """Resolve the ordered branded and generic fallback chain to an actual Orca preset."""
     vendor_name = str(vendor or "").strip()
     material_name = str(material or "").strip()
     branded_base = (vendor_name + " " + material_name).strip()
@@ -1922,8 +1922,6 @@ def resolve_filament_fallback(bundle, vendor, material, nozzle_diameter):
         preset = bundle.filaments.find_preset(name)
         if preset is None:
             return ""
-        # Orca's Preset API exposes source metadata independently of the display name.
-        # preset_names() does not guarantee an @User/@System suffix.
         is_user = getattr(preset, "is_user", None)
         if callable(is_user):
             try:
@@ -1944,11 +1942,16 @@ def resolve_filament_fallback(bundle, vendor, material, nozzle_diameter):
         source_match = re.search(r"\s+@(User|System|Orca)$", name, re.I)
         return source_match.group(1).casefold() if source_match else ""
 
+    # Preserve the established priority: exact User, exact System/Orca,
+    # normalized User, normalized System/Orca. Within each tier, a matching
+    # nozzle annotation wins over an unannotated preset. Never use a
+    # wrong-diameter System preset.
     branded = []
+    nearest_user = []
     for name in names:
         base, diameter, _, _ = _preset_name_parts(name)
         source = preset_source(name)
-        if source != "user":
+        if source not in ("user", "system", "orca"):
             continue
         if _match_key(base) == _match_key(branded_base):
             spelling_rank = 0
@@ -1956,43 +1959,53 @@ def resolve_filament_fallback(bundle, vendor, material, nozzle_diameter):
             spelling_rank = 1
         else:
             continue
-        if diameter is not None and target is None:
+        if diameter is None:
+            source_rank = 0 if source == "user" else 1
+            branded.append(((spelling_rank, source_rank, 1, 0.0), name,
+                            "user_preset_without_nozzle_annotation" if source == "user"
+                            else "system_preset_without_nozzle_annotation"))
             continue
-        if diameter is not None and math.isclose(diameter, target or -1, rel_tol=0.0, abs_tol=0.0005):
-            tier, distance = 0, 0.0
-        elif diameter is None:
-            tier, distance = 1, 0.0
-        elif target is not None:
-            tier, distance = 2, abs(target - diameter)
-        else:
-            continue
-        branded.append(((tier, distance, spelling_rank, diameter or 0.0), name, diameter))
+        if target is not None and math.isclose(
+                diameter, target, rel_tol=0.0, abs_tol=0.0005):
+            source_rank = 0 if source == "user" else 1
+            branded.append(((spelling_rank, source_rank, 0, 0.0), name,
+                            "exact_user_nozzle_match" if source == "user"
+                            else "exact_system_nozzle_match"))
+        elif source == "user" and target is not None:
+            nearest_user.append(((spelling_rank, abs(target - diameter), diameter),
+                                 name, "nearest_user_nozzle_diameter"))
 
     if branded:
         branded.sort(key=lambda item: item[0])
         best = branded[0]
         if len(branded) > 1 and branded[1][0] == best[0]:
+            raise RuntimeError("Ambiguous branded filament preset: " + branded_base)
+        reason = best[2]
+        level = {
+            "exact_user_nozzle_match": 1,
+            "exact_system_nozzle_match": 2,
+            "user_preset_without_nozzle_annotation": 3,
+            "system_preset_without_nozzle_annotation": 4,
+        }[reason]
+        return best[1], level, reason
+
+    # Only after all exact/normalized branded matches have been considered
+    # may a differently-sized branded User profile be used.
+    if nearest_user:
+        nearest_user.sort(key=lambda item: item[0])
+        best = nearest_user[0]
+        if len(nearest_user) > 1 and nearest_user[1][0] == best[0]:
             raise RuntimeError("Ambiguous nearest User filament preset: " + branded_base)
-        selected, selected_diameter = best[1], best[2]
-        if selected_diameter is not None and target is not None and math.isclose(
-                selected_diameter, target, rel_tol=0.0, abs_tol=0.0005):
-            return selected, 1, "exact_user_nozzle_match"
-        if selected_diameter is None:
-            return selected, 2, "user_preset_without_nozzle_annotation"
-        return selected, 3, "nearest_user_nozzle_diameter"
+        return best[1], 5, best[2]
 
     # Nylon is the primary material identity; PA is its compatibility alias.
-    # Always try Generic Nylon first, and only then Generic PA.
     generic_materials = [material_name]
-    if _match_key(material_name) in ("nylon", "pa", "polyamide"):
-        if _match_key(material_name) == "nylon":
-            generic_materials.append("PA")
-        else:
-            generic_materials = [material_name]
+    if _match_key(material_name) == "nylon":
+        generic_materials.append("PA")
     generic_bases = ["Generic " + name for name in generic_materials]
     if _match_key(material_name) in ("pla-hs", "plahs"):
         generic_bases.append("Generic PLA")
-    for fallback_index, generic_base in enumerate(generic_bases, start=5):
+    for fallback_index, generic_base in enumerate(generic_bases, start=6):
         candidates = []
         for name in names:
             base, diameter, _, _ = _preset_name_parts(name)
@@ -2016,7 +2029,6 @@ def resolve_filament_fallback(bundle, vendor, material, nozzle_diameter):
         "No compatible branded User or System Generic preset found for " +
         branded_base + (f" at {target:g} mm" if target is not None else "")
     )
-
 
 _vendor_preset_log_state = {}
 
