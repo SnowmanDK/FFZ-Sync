@@ -357,9 +357,9 @@ On the clean Creator 5 Pro installation, older jobs `00006F` and subsequently `0
 | S3 | 0.020006 | 692 |
 | S4 | 0.018300 | 642 |
 
-The first recovery was confirmed in the nozzle and extruder registries. The second job's log reported matching provisional and final nozzle estimates. These are nominal G-code estimates, not measured operating time. The manual recovery did not require editing the extruder registry. See [Known Issues](../KNOWN_ISSUES.md) for the user-facing workaround and precautions. Never copy a checkpoint from another printer or advance past legitimate uncredited jobs.
+The first recovery was confirmed in the nozzle and extruder registries. The second job's log reported matching provisional and final nozzle estimates. These are nominal G-code estimates, not measured operating time. The manual recovery did not require editing the extruder registry. This was a historical diag.17 manual recovery procedure, not the recommended procedure for diag.20. The clean-install fix is documented in [Known Issues](../KNOWN_ISSUES.md). Never copy a checkpoint from another printer or manually advance past legitimate uncredited jobs.
 
-#### Proposed implementation and regression coverage
+#### Additional regression coverage
 
 - Establish an explicit per-printer tracking boundary for a genuinely new registry, without crediting jobs predating reliable physical assignments.
 - Preserve existing checkpoints and legacy migration behavior; never replace an established checkpoint with the latest job merely because the scanner encounters an error.
@@ -766,7 +766,7 @@ Recommended test scenarios include:
 
 ### December 2, 2026 — Creator 5 Pro clean-install validation
 
-The December 2 diag.17 hardware session confirmed local WHL installation and activation, initial network permission approval, component setup without Spoolman, subsequent Spoolman URL verification, manual synchronization, Auto Apply after a spool change, and Spool Quick Edit updating the remaining weight in Spoolman. Subsequent diag.18–diag.20 tests are documented in the project handover and release validation records. Physical nozzle assignment and independent nozzle tip cleaning service registration were also exercised. Two four-tool prints confirmed usage registration after the history checkpoint workaround described in section 9; the second required no manual intervention. The false Spoolman Test Connection failure, initial gear baseline defect and insufficient fan history remain unresolved. These results do not validate other printer models or every interrupted-print recovery scenario.
+The December 2 diag.17 hardware session confirmed local WHL installation and activation, initial network permission approval, component setup without Spoolman, subsequent Spoolman URL verification, manual synchronization, Auto Apply after a spool change, and Spool Quick Edit updating the remaining weight in Spoolman. Physical nozzle assignment and independent nozzle tip cleaning service registration were also exercised. Two four-tool prints confirmed usage registration after the manual history checkpoint recovery used during diag.17 investigation; the second required no manual intervention. The clean-install history baseline fix was subsequently implemented in diag.18 and verified separately. Diag.20 resolver hardware tests are documented in the project handover and release validation records. The false Spoolman Test Connection failure, initial gear baseline defect and insufficient fan history remain unresolved. These results do not validate other printer models or every interrupted-print recovery scenario.
 
 Clearly distinguish actual hardware testing from automated or simulated testing.
 
