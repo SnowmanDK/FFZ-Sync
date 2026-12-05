@@ -10,7 +10,7 @@ SOURCE = Path(__file__).resolve().parents[1] / "FFZSync" / "__init__.py"
 NAMES = {
     "_match_key", "_preset_name_parts", "_coerce_nozzle_diameters",
     "_parse_decimal_input", "_registry_nozzle_diameters", "resolve_existing_preset",
-    "vendor_material_preset", "map_material_to_orca_preset",
+    "vendor_material_preset", "map_material_to_orca_preset", "resolve_filament_fallback",
 }
 TREE = ast.parse(SOURCE.read_text(encoding="utf-8"))
 FUNCTIONS = [node for node in TREE.body
@@ -222,6 +222,62 @@ class NozzleAwareResolverTests(unittest.TestCase):
         self.assertEqual(result, "Flashforge PLA-HS (0.6) @System")
         self.assertEqual(len(EVENTS), 1)
         self.assertEqual(NS["_vendor_preset_log_state"], {})
+
+    def test_diag20_exact_user_then_unannotated_then_nearest_user(self):
+        global BUNDLE
+        names = [
+            "Flashforge PLA-HS (0.25) @User",
+            "Flashforge PLA-HS (0.40) @User",
+            "Flashforge PLA-HS @User",
+            "Flashforge PLA-HS (0.60) @User",
+            "Generic PLA-HS @System",
+        ]
+        BUNDLE = bundle(names)
+        resolve = NS["resolve_filament_fallback"]
+        self.assertEqual(resolve(BUNDLE, "Flashforge", "PLA-HS", 0.6),
+                         ("Flashforge PLA-HS (0.60) @User", 1, "exact_user_nozzle_match"))
+        names.remove("Flashforge PLA-HS (0.60) @User")
+        BUNDLE = bundle(names)
+        self.assertEqual(resolve(BUNDLE, "Flashforge", "PLA-HS", 0.6),
+                         ("Flashforge PLA-HS @User", 2, "user_preset_without_nozzle_annotation"))
+        names.remove("Flashforge PLA-HS @User")
+        BUNDLE = bundle(names)
+        self.assertEqual(resolve(BUNDLE, "Flashforge", "PLA-HS", 0.6),
+                         ("Flashforge PLA-HS (0.40) @User", 3, "nearest_user_nozzle_diameter"))
+
+    def test_diag20_generic_system_hs_precedes_system_pla(self):
+        global BUNDLE
+        BUNDLE = bundle(["Generic PLA @System", "Generic PLA-HS @System"])
+        self.assertEqual(
+            NS["resolve_filament_fallback"](BUNDLE, "Flashforge", "PLA-HS", 0.6),
+            ("Generic PLA-HS @System", 5, "system_generic_material_fallback")
+        )
+        BUNDLE = bundle(["Generic PLA @System"])
+        self.assertEqual(
+            NS["resolve_filament_fallback"](BUNDLE, "Flashforge", "PLA-HS", 0.6),
+            ("Generic PLA @System", 6, "system_generic_material_fallback")
+        )
+
+    def test_diag20_fallback_warning_is_deduplicated(self):
+        global BUNDLE
+        BUNDLE = bundle(["Flashforge PLA-HS (0.40) @User"])
+        for _ in range(5):
+            self.assertEqual(
+                NS["map_material_to_orca_preset"]("Flashforge", "PLA-HS", "PLA-HS", {}, 0.6),
+                "Flashforge PLA-HS (0.40) @User"
+            )
+        warnings = [event for event in EVENTS if event[0][1] == "filament_preset_fallback"]
+        self.assertEqual(len(warnings), 1)
+        self.assertEqual(warnings[0][1]["fallback_level"], 3)
+        self.assertFalse(warnings[0][1]["exact_match"])
+
+    def test_diag20_no_candidate_keeps_current_selection(self):
+        global BUNDLE
+        BUNDLE = bundle(["Flashforge PLA-HS (0.25) @System", "Generic PLA-HS (0.25) @System"])
+        self.assertIsNone(
+            NS["map_material_to_orca_preset"]("Flashforge", "PLA-HS", "PLA-HS", {}, 0.6)
+        )
+        self.assertEqual(EVENTS[-1][0][1], "filament_preset_fallback_unavailable")
 
 
 if __name__ == "__main__":
