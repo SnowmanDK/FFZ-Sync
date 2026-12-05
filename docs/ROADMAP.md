@@ -507,7 +507,7 @@ The recommended sequence for continuing development is:
 1. Preserve the verified diag.20 baseline and regression suite.
 2. Run the existing regression tests.
 3. Review persistent data structures.
-4. Resolve safe history checkpoint initialization and verify data integrity.
+4. Continue validation of history checkpoint integrity on legacy installations and additional printer models.
 5. Correct the Spoolman Test Connection diagnostic failure.
 6. Implement printer commissioning date support.
 7. Correct historical printer lifetime handling.
