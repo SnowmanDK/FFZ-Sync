@@ -1,6 +1,9 @@
 name: Python regression tests
 
 on:
+  push:
+    branches:
+      - diag20-nearest-filament-fallback
   pull_request:
     paths:
       - "FFZSync/**"
