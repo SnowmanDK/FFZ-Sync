@@ -202,7 +202,7 @@ Manufacturer-specific filament presets are evaluated in the following order:
 
 Normalization accommodates supported naming variations, including differences involving hyphens.
 
-If no manufacturer-specific match is available, FFZ Sync may consider generic presets of the same material type using the same matching priority.
+If no manufacturer-specific match is available, FFZ Sync may consider generic presets of the same material type. Generic fallback uses suitable System/Orca presets and avoids selecting a generic profile that explicitly declares a different nozzle diameter.
 
 ### Example
 
@@ -217,9 +217,15 @@ If an appropriate manufacturer-specific preset is unavailable, a compatible gene
 
 ### User and System Presets
 
-An exact user preset has priority over an exact system preset.
+An exact User preset has priority over an exact System preset. An exact System preset has priority over a User preset that only matches after normalization. When Orca's preset API omits source suffixes from names, FFZ Sync uses preset metadata to identify the source.
 
-However, an exact system preset has priority over a user preset that only matches after normalization.
+### Nozzle Diameter Fallback
+
+The active Orca printer preset provides the nozzle diameter used for matching. Exact diameter matches are preferred. If no exact branded match exists, FFZ Sync can select the nearest available diameter among the matching branded User presets and records a warning describing the fallback. If no suitable branded User preset exists, it can use an appropriate generic System/Orca preset without selecting a profile that declares a different nozzle diameter.
+
+### Nylon and PA
+
+Nylon is treated as a polyamide material family. FFZ Sync prefers a Generic Nylon preset when available; if none exists, it can use Generic PA. PA-CF and PA-GF remain distinct materials and are not silently replaced with plain PA.
 
 ### Unsupported Materials
 
