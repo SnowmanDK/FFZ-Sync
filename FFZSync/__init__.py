@@ -1917,11 +1917,37 @@ def resolve_filament_fallback(bundle, vendor, material, nozzle_diameter):
         return re.sub(r"[-\s]+", "", _match_key(value))
 
     names = list(dict.fromkeys(map(str, bundle.filaments.preset_names())))
+
+    def preset_source(name):
+        preset = bundle.filaments.find_preset(name)
+        if preset is None:
+            return ""
+        # Orca's Preset API exposes source metadata independently of the display name.
+        # preset_names() does not guarantee an @User/@System suffix.
+        is_user = getattr(preset, "is_user", None)
+        if callable(is_user):
+            try:
+                if bool(is_user()):
+                    return "user"
+            except Exception:
+                pass
+        elif is_user is not None and bool(is_user):
+            return "user"
+        is_system = getattr(preset, "is_system", None)
+        if callable(is_system):
+            try:
+                is_system = is_system()
+            except Exception:
+                is_system = None
+        if is_system is not None and bool(is_system):
+            return "system"
+        source_match = re.search(r"\\s+@(User|System|Orca)$", name, re.I)
+        return source_match.group(1).casefold() if source_match else ""
+
     branded = []
     for name in names:
         base, diameter, _, _ = _preset_name_parts(name)
-        source_match = re.search(r"\s+@(User|System|Orca)$", name, re.I)
-        source = source_match.group(1).casefold() if source_match else ""
+        source = preset_source(name)
         if source != "user":
             continue
         if _match_key(base) == _match_key(branded_base):
@@ -1929,8 +1955,6 @@ def resolve_filament_fallback(bundle, vendor, material, nozzle_diameter):
         elif normalized(base) == normalized(branded_base):
             spelling_rank = 1
         else:
-            continue
-        if bundle.filaments.find_preset(name) is None:
             continue
         if diameter is not None and target is None:
             continue
@@ -1964,8 +1988,7 @@ def resolve_filament_fallback(bundle, vendor, material, nozzle_diameter):
         candidates = []
         for name in names:
             base, diameter, _, _ = _preset_name_parts(name)
-            source_match = re.search(r"\s+@(User|System|Orca)$", name, re.I)
-            source = source_match.group(1).casefold() if source_match else ""
+            source = preset_source(name)
             if source not in ("system", "orca") or _match_key(base) != _match_key(generic_base):
                 continue
             if diameter is not None and (target is None or not math.isclose(
