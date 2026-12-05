@@ -261,6 +261,36 @@ class NozzleAwareResolverTests(unittest.TestCase):
             ("Generic PLA-HS", 5, "system_generic_material_fallback"),
         )
 
+    def test_diag20_preserves_exact_system_before_normalized_user(self):
+        names = [
+            "Flashforge PLA Silk @User",
+            "Flashforge PLA-Silk @System",
+            "Generic PLA-Silk @System",
+        ]
+        b = bundle(names)
+        self.assertEqual(
+            NS["resolve_filament_fallback"](b, "Flashforge", "PLA-Silk", 0.4),
+            ("Flashforge PLA-Silk @System", 2, "exact_system_nozzle_match")
+        )
+
+    def test_diag20_exact_user_then_exact_system_then_normalized_user(self):
+        names = [
+            "Flashforge PLA-Silk (0.4) @System",
+            "Flashforge PLA Silk (0.4) @User",
+            "Flashforge PLA-Silk (0.4) @User",
+        ]
+        b = bundle(names)
+        self.assertEqual(
+            NS["resolve_filament_fallback"](b, "Flashforge", "PLA-Silk", 0.4),
+            ("Flashforge PLA-Silk (0.4) @User", 1, "exact_user_nozzle_match")
+        )
+        names.remove("Flashforge PLA-Silk (0.4) @User")
+        b = bundle(names)
+        self.assertEqual(
+            NS["resolve_filament_fallback"](b, "Flashforge", "PLA-Silk", 0.4),
+            ("Flashforge PLA-Silk (0.4) @System", 2, "exact_system_nozzle_match")
+        )
+
     def test_diag20_exact_user_then_unannotated_then_nearest_user(self):
         global BUNDLE
         names = [
