@@ -801,13 +801,9 @@ Do not describe a release as stable solely because automated regression tests pa
 
 ## 22. Future Development
 
-The final version built by the original author was:
+The current experimental development build is **1.5.0-beta.20-diag.20** (Python package `1.5.0b20.dev20`). The first-install history baseline fix was implemented in diag.18 and verified on the Creator 5 Pro. The remaining maintenance improvements originally planned for diag.18 are deferred and documented in [Known Issues](../KNOWN_ISSUES.md).
 
-**1.5.0-beta.20-diag.17**
-
-The first-install history baseline fix was implemented in diag.18. The remaining maintenance improvements originally planned for diag.18 are still outstanding and are documented in [Known Issues](../KNOWN_ISSUES.md).
-
-Future developers should first address the P0 history checkpoint initialization defect, then review the documented maintenance baseline issues, printer lifetime limitations, Spoolman connection test discrepancy and additional hardware compatibility requirements. See the [Development Roadmap](ROADMAP.md) for suggested priorities.
+Future work can address the maintenance baselines, printer lifetime limitations, Spoolman Test Connection discrepancy and additional hardware compatibility. The project is maintained on a low-activity basis as time permits; see the [Development Roadmap](ROADMAP.md) for suggested priorities.
 
 See [KNOWN_ISSUES.md](../KNOWN_ISSUES.md) for details.
 
