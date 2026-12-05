@@ -1,0 +1,228 @@
+"""Regression tests for diag.19 nozzle-aware filament preset resolution."""
+import ast
+import math
+import re
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+SOURCE = Path(__file__).resolve().parents[1] / "FFZSync" / "__init__.py"
+NAMES = {
+    "_match_key", "_preset_name_parts", "_coerce_nozzle_diameters",
+    "_parse_decimal_input", "_registry_nozzle_diameters", "resolve_existing_preset",
+    "vendor_material_preset", "map_material_to_orca_preset",
+}
+TREE = ast.parse(SOURCE.read_text(encoding="utf-8"))
+FUNCTIONS = [node for node in TREE.body
+             if isinstance(node, ast.FunctionDef) and node.name in NAMES]
+EVENTS = []
+BUNDLE = None
+NS = {
+    "math": math, "re": re, "DEFAULT_FILAMENT_MAPPING": {},
+    "debug_event": lambda *args, **kwargs: EVENTS.append((args, kwargs)),
+    "active_printer_identity": lambda: "test-printer",
+    "_vendor_preset_log_state": {},
+    "orca": SimpleNamespace(host=SimpleNamespace(preset_bundle=lambda: BUNDLE)),
+}
+exec(compile(ast.Module(body=FUNCTIONS, type_ignores=[]), str(SOURCE), "exec"), NS)
+
+
+def bundle(names):
+    return SimpleNamespace(filaments=SimpleNamespace(
+        preset_names=lambda: list(names),
+        find_preset=lambda name: name if name in names else None,
+    ))
+
+
+class NozzleAwareResolverTests(unittest.TestCase):
+    def setUp(self):
+        EVENTS.clear()
+        NS["_vendor_preset_log_state"].clear()
+
+    def resolve(self, names, desired="Generic PLA", diameter=0.4):
+        return NS["resolve_existing_preset"](bundle(names), desired, diameter)
+
+    def test_user_diameter_tiers_precede_system_tiers_for_exact_names(self):
+        names = [
+            "Generic PLA (0.4) @System",
+            "Generic PLA @System",
+            "Generic PLA @User",
+            "Generic PLA (0.4) @User",
+        ]
+        self.assertEqual(self.resolve(names), "Generic PLA (0.4) @User")
+        names.remove("Generic PLA (0.4) @User")
+        self.assertEqual(self.resolve(names), "Generic PLA @User")
+        names.remove("Generic PLA @User")
+        self.assertEqual(self.resolve(names), "Generic PLA (0.4) @System")
+        names.remove("Generic PLA (0.4) @System")
+        self.assertEqual(self.resolve(names), "Generic PLA @System")
+
+    def test_exact_precedes_normalized_within_priority_tier(self):
+        names = ["Generic PLA Silk (0.4) @User", "Generic PLA-Silk (0.4) @User"]
+        self.assertEqual(self.resolve(names, "Generic PLA-Silk"),
+                         "Generic PLA-Silk (0.4) @User")
+
+    def test_exact_system_outranks_normalized_user(self):
+        names = ["Generic PLA Silk @User", "Generic PLA-Silk @System"]
+        self.assertEqual(self.resolve(names, "Generic PLA-Silk"),
+                         "Generic PLA-Silk @System")
+
+    def test_wrong_explicit_diameter_is_never_selected(self):
+        names = ["Generic PLA (0.25) @User", "Generic PLA (0.6) @System"]
+        with self.assertRaises(RuntimeError):
+            self.resolve(names, diameter=0.4)
+
+    def test_nozzle_annotation_formats(self):
+        names = [
+            "Generic PLA (0.40 mm) @System",
+            "Generic PLA (0.4) @User",
+        ]
+        self.assertEqual(self.resolve(names), "Generic PLA (0.4) @User")
+
+    def test_exact_spelling_precedes_normalized_within_priority_tier(self):
+        names = [
+            "Generic PLA-Silk (0.4) @User",
+            "Generic PLA Silk (0.4) @User",
+        ]
+        self.assertEqual(self.resolve(names, "Generic PLA-Silk"), "Generic PLA-Silk (0.4) @User")
+
+    def test_user_without_diameter_outranks_system_matching_diameter(self):
+        names = ["Generic PLA (0.4) @System", "Generic PLA @User"]
+        self.assertEqual(self.resolve(names), "Generic PLA @User")
+
+    def test_system_matching_diameter_outranks_system_without_diameter(self):
+        names = ["Generic PLA @System", "Generic PLA (0.4) @Orca"]
+        self.assertEqual(self.resolve(names), "Generic PLA (0.4) @Orca")
+
+    def test_wrong_materials_do_not_cross_match(self):
+        for material in ("PLA+", "PLA-HS", "PLA-Lite", "Asbestos"):
+            with self.subTest(material=material):
+                with self.assertRaises(RuntimeError):
+                    self.resolve(["Generic PLA @System"], "Generic " + material)
+
+    def test_ambiguity_fails_closed(self):
+        names = ["Generic PLA (0.4) @User", "Generic PLA (0.40 mm) @User"]
+        with self.assertRaises(RuntimeError):
+            self.resolve(names)
+
+    def test_decimal_comma_and_period_in_diameter(self):
+        parts = NS["_preset_name_parts"]
+        self.assertEqual(parts("Generic PLA (0,4 mm) @User")[1], 0.4)
+        self.assertEqual(parts("Generic PLA (0.40) @User")[1], 0.4)
+
+    def test_orca_diameter_values(self):
+        coerce = NS["_coerce_nozzle_diameters"]
+        self.assertEqual(coerce([0.4, "0,25", 0.6]), [0.4, 0.25, 0.6])
+        self.assertEqual(coerce("0.4; 0.25; 0.6"), [0.4, 0.25, 0.6])
+
+    def test_registry_diameters_overlay_the_matching_orca_channels(self):
+        registry = {
+            "nozzles": [
+                {"id": "a", "diameter": 0.4},
+                {"id": "b", "diameter": "0,6"},
+                {"id": "c", "diameter": 0.25},
+            ],
+            "assignments": {"S1": "a", "S2": "b", "S3": "c"},
+        }
+        result = NS["_registry_nozzle_diameters"](registry, [0.4, 0.25, 0.4, 0.8])
+        self.assertEqual(result, [0.4, 0.6, 0.25, 0.8])
+
+    def test_registry_does_not_invent_a_diameter_for_an_unassigned_slot(self):
+        registry = {"nozzles": [], "assignments": {}}
+        self.assertEqual(
+            NS["_registry_nozzle_diameters"](registry, [0.4, 0.25, 0.6, 0.8]),
+            [0.4, 0.25, 0.6, 0.8],
+        )
+
+    def test_registry_rejects_missing_assigned_nozzle(self):
+        registry = {"nozzles": [], "assignments": {"S2": "missing"}}
+        with self.assertRaisesRegex(RuntimeError, "S2"):
+            NS["_registry_nozzle_diameters"](registry, [0.4, 0.25, 0.6, 0.8])
+
+    def test_registry_requires_four_physical_channels(self):
+        with self.assertRaisesRegex(RuntimeError, "four physical channels"):
+            NS["_registry_nozzle_diameters"](
+                {"nozzles": [], "assignments": {}}, [0.4, 0.25, 0.6]
+            )
+
+    def test_branded_profile_precedes_generic_and_custom_alias(self):
+        global BUNDLE
+        names = [
+            "Flashforge PLA-HS (0.6) @System",
+            "Generic PLA-HS (0.6) @System",
+        ]
+        BUNDLE = bundle(names)
+        EVENTS.clear()
+        result = NS["map_material_to_orca_preset"](
+            "Flashforge", "PLA-HS", "PLA-HS",
+            {"PLA-HS": "Generic PLA-HS (0.6) @System"}, 0.6
+        )
+        self.assertEqual(result, "Flashforge PLA-HS (0.6) @System")
+        self.assertEqual(EVENTS, [])
+
+    def test_generic_fallback_is_logged_when_branded_nozzle_match_is_absent(self):
+        global BUNDLE
+        names = [
+            "Flashforge PLA-HS (0.25) @System",
+            "Generic PLA-HS (0.6) @System",
+        ]
+        BUNDLE = bundle(names)
+        EVENTS.clear()
+        result = NS["map_material_to_orca_preset"](
+            "Flashforge", "PLA-HS", "PLA-HS", {}, 0.6
+        )
+        self.assertEqual(result, "Generic PLA-HS")
+        self.assertEqual(
+            NS["resolve_existing_preset"](BUNDLE, result, 0.6),
+            "Generic PLA-HS (0.6) @System"
+        )
+        self.assertEqual(EVENTS[0][0][1], "vendor_filament_preset_unavailable")
+        self.assertIn("0.6 mm nozzle", EVENTS[0][1]["reason"])
+        self.assertEqual(EVENTS[0][1]["fallback"], "generic_material_preset")
+
+    def test_ambiguous_branded_match_blocks_generic_fallback(self):
+        global BUNDLE
+        names = [
+            "Flashforge PLA-HS (0.6) @User",
+            "Flashforge PLA-HS (0.60 mm) @User",
+            "Generic PLA-HS (0.6) @System",
+        ]
+        BUNDLE = bundle(names)
+        EVENTS.clear()
+        result = NS["map_material_to_orca_preset"](
+            "Flashforge", "PLA-HS", "PLA-HS", {}, 0.6
+        )
+        self.assertIsNone(result)
+        self.assertEqual(EVENTS[0][0][1], "vendor_filament_preset_resolution_blocked")
+        self.assertEqual(EVENTS[0][1]["action"], "keep_current_selection")
+
+    def test_repeated_vendor_unavailable_warning_is_logged_once(self):
+        global BUNDLE
+        BUNDLE = bundle(["Flashforge PLA-HS (0.25) @System"])
+        for _ in range(6):
+            result = NS["map_material_to_orca_preset"](
+                "Flashforge", "PLA-HS", "PLA-HS", {}, 0.6
+            )
+            self.assertEqual(result, "Generic PLA-HS")
+        vendor_warnings = [
+            event for event in EVENTS
+            if event[0][1] == "vendor_filament_preset_unavailable"
+        ]
+        self.assertEqual(len(vendor_warnings), 1)
+
+    def test_vendor_warning_state_clears_after_successful_resolution(self):
+        global BUNDLE
+        BUNDLE = bundle(["Flashforge PLA-HS (0.25) @System"])
+        NS["map_material_to_orca_preset"]("Flashforge", "PLA-HS", "PLA-HS", {}, 0.6)
+        self.assertEqual(len(EVENTS), 1)
+        BUNDLE = bundle(["Flashforge PLA-HS (0.6) @System"])
+        result = NS["map_material_to_orca_preset"](
+            "Flashforge", "PLA-HS", "PLA-HS", {}, 0.6
+        )
+        self.assertEqual(result, "Flashforge PLA-HS (0.6) @System")
+        self.assertEqual(len(EVENTS), 1)
+        self.assertEqual(NS["_vendor_preset_log_state"], {})
+
+
+if __name__ == "__main__":
+    unittest.main()

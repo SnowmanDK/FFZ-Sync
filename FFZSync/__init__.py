@@ -3,7 +3,7 @@ import math
 # [tool.orcaslicer.plugin]
 # name = "FFZ Sync"
 # description = "Automatic pairing of filament profiles based on AFC lane data with integrated config UI"
-# version = "1.5.0-beta.20-diag.18"
+# version = "1.5.0-beta.20-diag.19"
 # ///
 
 import orca
@@ -42,7 +42,7 @@ _live_estimate_cache = {}
 _progress_lock = threading.RLock()
 _nozzle_lock = threading.RLock()
 _extruders = ExtruderRegistry(USER_CONFIG_DIR)
-PLUGIN_VERSION = "1.5.0-beta.20-diag.18"
+PLUGIN_VERSION = "1.5.0-beta.20-diag.19"
 # Hosts captured when permissions are requested; saving a new host does not grant access.
 _declared_http_hosts = set()
 SETTINGS_SCHEMA_VERSION = 1
@@ -418,6 +418,7 @@ def update_nozzle_registry(request):
     action = request.get("action")
     hours_correction = None
     assignment_change = None
+    sync_nozzle_profile = False
     with _nozzle_lock:
         data = read_nozzle_registry()
         nozzles = data["nozzles"]
@@ -451,8 +452,12 @@ def update_nozzle_registry(request):
             if not 0 <= hours:
                 raise ValueError("Invalid nozzle hours")
             old_hours = float(nozzle.get("hours", 0))
+            old_diameter = float(nozzle.get("diameter", 0))
             new_hours = round(float(hours), 4)
             nozzle.update(name=name.strip(), diameter=diameter, hours=new_hours)
+            if (nozzle["id"] in assignments.values()
+                    and not math.isclose(old_diameter, diameter, rel_tol=0.0, abs_tol=1e-9)):
+                sync_nozzle_profile = True
             if new_hours != old_hours:
                 hours_correction = (nozzle["id"], old_hours, new_hours)
         elif action == "assign":
@@ -482,6 +487,7 @@ def update_nozzle_registry(request):
                 "previous_nozzle_id": previous_id,
                 "new_nozzle_id": nozzle_id,
             }
+            sync_nozzle_profile = nozzle_id is not None
         elif action in ("service_interval", "record_service"):
             nozzle = next((n for n in nozzles if n.get("id") == request.get("id") and not n.get("archived")), None)
             if nozzle is None:
@@ -515,6 +521,20 @@ def update_nozzle_registry(request):
         debug_event("INFO", "nozzle_assignment_changed", **assignment_change)
     else:
         debug_event("INFO", "nozzle_registry_updated", action=action)
+    if sync_nozzle_profile:
+        try:
+            sync_result = sync_orca_nozzle_diameters_from_registry(data)
+            debug_event("INFO", "orca_nozzle_profile_synced", **sync_result)
+            service = _active_core_service
+            if service is not None and sync_result.get("changed"):
+                service.nozzle_sync_pending = True
+                service.settings_changed_event.set()
+        except Exception as exc:
+            # The FFZ registry remains authoritative. Never start filament sync
+            # when Orca rejected the corresponding printer-preset update.
+            debug_event("ERROR", "orca_nozzle_profile_sync_failed",
+                        error=f"{type(exc).__name__}: {exc}",
+                        auto_filament_sync_skipped=True)
     return data
 
 
@@ -1134,7 +1154,7 @@ class _ApplyStatusHandler(BaseHTTPRequestHandler):
                 # Orca documents path/query/port URLs as exact-URL grants.
                 # This is a permission probe only, NOT a Spoolman health check.
                 probe = f"{parsed.scheme}://{parsed.hostname}"
-                req = urllib.request.Request(probe, headers={"User-Agent": "FFZSync/1.5.0-beta.20-diag.18"})
+                req = urllib.request.Request(probe, headers={"User-Agent": "FFZSync/1.5.0-beta.20-diag.19"})
                 outcome = "reachable"
                 try:
                     with urllib.request.urlopen(req, timeout=3) as response:
@@ -1179,7 +1199,7 @@ class _ApplyStatusHandler(BaseHTTPRequestHandler):
                     raise ValueError("Invalid printer host")
                 target = "http://" + parsed.hostname + ":7125/server/database/item?namespace=lane_data"
                 debug_event("INFO", "printer_access_probe_requested", host=parsed.hostname)
-                req = urllib.request.Request(target, headers={"User-Agent": "FFZ Sync/1.5.0-beta.20-diag.18"})
+                req = urllib.request.Request(target, headers={"User-Agent": "FFZ Sync/1.5.0-beta.20-diag.19"})
                 outcome = "reachable"
                 try:
                     with urllib.request.urlopen(req, timeout=3) as response:
@@ -1733,29 +1753,232 @@ def _unique_existing_preset(bundle, desired):
     return None
 
 
-def vendor_material_preset(vendor, material, subtype, mapping):
-    if not vendor or _match_key(vendor) in ("generic", "unknown", "none"):
-        return None
+def _preset_name_parts(name):
+    """Split an Orca preset into material name, optional nozzle size and source."""
+    value = str(name or "").strip()
+    source_match = re.search(r"\s+@(User|System|Orca)$", value, re.I)
+    source = source_match.group(1).casefold() if source_match else ""
+    if source_match:
+        value = value[:source_match.start()].rstrip()
+    diameter_match = re.search(
+        r"\(\s*(\d+(?:[.,]\d+)?)\s*(?:mm)?\s*\)", value, re.I
+    )
+    diameter = None
+    if diameter_match:
+        try:
+            diameter = float(diameter_match.group(1).replace(",", "."))
+        except (TypeError, ValueError, OverflowError):
+            diameter = None
+        value = (value[:diameter_match.start()] + value[diameter_match.end():]).strip()
+    source_rank = 1 if source in ("system", "orca") else 0
+    user_suffix_rank = 0 if source == "user" else 1
+    return value, diameter, source_rank, user_suffix_rank
+
+
+def _coerce_nozzle_diameters(value):
+    """Convert Orca's active printer nozzle_diameter option to finite mm values."""
+    if hasattr(value, "value"):
+        try:
+            value = value.value
+        except Exception:
+            pass
+    if isinstance(value, (list, tuple)):
+        result = []
+        for item in value:
+            result.extend(_coerce_nozzle_diameters(item))
+        return result
+    if isinstance(value, bool) or value is None:
+        return []
+    if isinstance(value, (int, float)):
+        number = float(value)
+        return [number] if math.isfinite(number) and number > 0 else []
+    if isinstance(value, str):
+        numbers = re.findall(r"(?<![\w.])(?:\d+(?:[.,]\d+)?|[.,]\d+)", value)
+        result = []
+        for item in numbers:
+            try:
+                number = float(item.replace(",", "."))
+                if math.isfinite(number) and number > 0:
+                    result.append(number)
+            except (TypeError, ValueError, OverflowError):
+                continue
+        return result
+    return []
+
+
+def active_printer_nozzle_diameter(slot):
+    """Read the selected channel diameter from Orca's active printer preset only."""
     try:
-        return resolve_existing_preset(orca.host.preset_bundle(), str(vendor).strip()+" "+str(material).strip())
-    except RuntimeError as exc:
+        bundle = orca.host.preset_bundle()
+        current = getattr(bundle, "current_printer_preset", None)
+        preset = current() if callable(current) else None
+        if preset is None:
+            return None
+        for obj in (preset, bundle):
+            for method_name in ("config_value", "full_config_value"):
+                method = getattr(obj, method_name, None)
+                if not callable(method):
+                    continue
+                try:
+                    values = _coerce_nozzle_diameters(method("nozzle_diameter"))
+                except Exception:
+                    continue
+                index = int(slot) - 1
+                if 0 <= index < len(values):
+                    return values[index]
         return None
     except Exception:
         return None
 
 
-def map_material_to_orca_preset(vendor, material, subtype, filament_mapping=None):
+def _registry_nozzle_diameters(registry, current_values):
+    """Overlay assigned FFZ nozzle diameters onto Orca's existing channel vector."""
+    values = list(_coerce_nozzle_diameters(current_values))
+    if len(values) < 4:
+        raise RuntimeError(
+            f"Orca printer preset exposes {len(values)} nozzle diameters; four physical channels are required"
+        )
+    nozzles = {str(item.get("id")): item for item in registry.get("nozzles", [])
+               if isinstance(item, dict) and item.get("id") is not None}
+    assignments = registry.get("assignments", {})
+    if not isinstance(assignments, dict):
+        raise RuntimeError("FFZ nozzle assignments are invalid")
+    for index in range(4):
+        nozzle_id = assignments.get(f"S{index + 1}")
+        if nozzle_id is None:
+            # An empty registry slot has no physical diameter to apply. Preserve
+            # Orca's current value rather than inventing a nozzle specification.
+            continue
+        nozzle = nozzles.get(str(nozzle_id))
+        if nozzle is None:
+            raise RuntimeError(f"Assigned FFZ nozzle for S{index + 1} is missing")
+        diameter = _parse_decimal_input(nozzle.get("diameter"))
+        if not 0.1 <= diameter <= 2.0:
+            raise RuntimeError(f"Assigned FFZ nozzle for S{index + 1} has an invalid diameter")
+        values[index] = diameter
+    return values
+
+
+def sync_orca_nozzle_diameters_from_registry(registry):
+    """Apply FFZ's assigned physical nozzle sizes to Orca's active printer preset."""
+    bundle = orca.host.preset_bundle()
+    current_fn = getattr(bundle, "current_printer_preset", None)
+    current_preset = current_fn() if callable(current_fn) else None
+    if current_preset is None:
+        raise RuntimeError("Orca has no active printer preset")
+    current_values = _coerce_nozzle_diameters(current_preset.config_value("nozzle_diameter"))
+    target_values = _registry_nozzle_diameters(registry, current_values)
+    if len(current_values) != len(target_values):
+        raise RuntimeError("Orca nozzle vector changed while preparing the update")
+    changed = [i for i, (old, new) in enumerate(zip(current_values, target_values))
+               if not math.isclose(old, new, rel_tol=0.0, abs_tol=1e-6)]
+    if not changed:
+        return {"changed": False, "printer_preset": str(current_preset.name),
+                "nozzle_diameters": target_values, "changed_slots": []}
+
+    transaction = orca.host.preset.printer.begin_update()
+    transaction.set("nozzle_diameter", ",".join(format(value, ".12g") for value in target_values))
+    commit = transaction.commit()
+
+    verified_bundle = orca.host.preset_bundle()
+    verified_fn = getattr(verified_bundle, "current_printer_preset", None)
+    verified_preset = verified_fn() if callable(verified_fn) else None
+    if verified_preset is None:
+        raise RuntimeError("Orca active printer preset disappeared after nozzle update")
+    verified_values = _coerce_nozzle_diameters(verified_preset.config_value("nozzle_diameter"))
+    if (len(verified_values) != len(target_values)
+            or any(not math.isclose(actual, expected, rel_tol=0.0, abs_tol=1e-6)
+                   for actual, expected in zip(verified_values, target_values))):
+        raise RuntimeError(
+            f"Orca nozzle update verification failed: expected {target_values}, got {verified_values}"
+        )
+    return {"changed": True, "printer_preset": str(verified_preset.name),
+            "previous_printer_preset": str(current_preset.name),
+            "nozzle_diameters": verified_values,
+            "changed_slots": [f"S{i + 1}" for i in changed],
+            "transaction_selection_changed": bool(getattr(commit, "selection_changed", False))}
+
+
+_vendor_preset_log_state = {}
+
+
+def vendor_material_preset(vendor, material, subtype, mapping, nozzle_diameter=None):
+    """Resolve the manufacturer's own preset before considering generic mappings.
+
+    Return None only when no matching branded preset exists for this nozzle.
+    Return False when resolution is ambiguous or the Orca lookup itself failed;
+    callers must fail closed in those cases instead of silently choosing Generic.
+    Repeated polling of the same unresolved state is logged only once. A changed
+    failure reason, printer, nozzle diameter, or a successful resolution resets it.
+    """
+    if not vendor or _match_key(vendor) in ("generic", "unknown", "none"):
+        return None
+    desired = str(vendor).strip() + " " + str(material).strip()
+    state_key = (str(active_printer_identity()), _match_key(vendor),
+                 _match_key(material), nozzle_diameter)
+
+    def log_state(level, event, signature, **details):
+        if _vendor_preset_log_state.get(state_key) != signature:
+            debug_event(level, event, **details)
+            _vendor_preset_log_state[state_key] = signature
+
+    try:
+        resolved = resolve_existing_preset(orca.host.preset_bundle(), desired, nozzle_diameter)
+        _vendor_preset_log_state.pop(state_key, None)
+        return resolved
+    except RuntimeError as exc:
+        reason = str(exc)
+        if reason.startswith("No available matching Orca preset"):
+            log_state(
+                "WARN", "vendor_filament_preset_unavailable",
+                ("unavailable", reason),
+                vendor=str(vendor), material=str(material), desired=desired,
+                nozzle_diameter=nozzle_diameter, reason=reason,
+                fallback="generic_material_preset"
+            )
+            return None
+        log_state(
+            "WARN", "vendor_filament_preset_resolution_blocked",
+            ("blocked", reason),
+            vendor=str(vendor), material=str(material), desired=desired,
+            nozzle_diameter=nozzle_diameter, reason=reason,
+            action="keep_current_selection"
+        )
+        return False
+    except Exception as exc:
+        reason = f"{type(exc).__name__}: {exc}"
+        log_state(
+            "ERROR", "vendor_filament_preset_lookup_failed",
+            ("error", reason),
+            vendor=str(vendor), material=str(material), desired=desired,
+            nozzle_diameter=nozzle_diameter,
+            error_type=type(exc).__name__, error=str(exc),
+            action="keep_current_selection"
+        )
+        return False
+
+
+def map_material_to_orca_preset(vendor, material, subtype, filament_mapping=None,
+                                nozzle_diameter=None):
     mapping = filament_mapping if isinstance(filament_mapping, dict) else DEFAULT_FILAMENT_MAPPING
     mat = str(material or "").strip()
     if _match_key(mat) in ("", "unknown", "empty", "none"):
         return None
     lookup = {_match_key(k): str(v).strip() for k,v in mapping.items() if v}
+
+    # Manufacturer identity has priority over generic/custom material aliases.
+    # A configured generic mapping must never shadow a usable branded profile.
+    branded = vendor_material_preset(vendor, mat, subtype, mapping, nozzle_diameter)
+    if branded is False:
+        return None
+    if branded:
+        return branded
+
+    # Only after the branded preset is genuinely unavailable may explicit
+    # subtype/vendor aliases or the generic material fallback be considered.
     for key in (_match_key(subtype), _match_key(str(vendor)+" "+mat)):
         if key in lookup and key != _match_key(mat):
             return lookup[key]
-    branded = vendor_material_preset(vendor, mat, subtype, mapping)
-    if branded:
-        return branded
     return lookup.get(_match_key(mat), "Generic " + mat)
 
 
@@ -1786,44 +2009,70 @@ def apply_preset_to_slot(slot_number, target):
                                       else "no_change_observed")}
 
 
-def resolve_existing_preset(bundle, desired):
-    """Rank actual API names by exact spelling, then separator equivalence."""
+def resolve_existing_preset(bundle, desired, nozzle_diameter=None):
+    """Resolve an actual Orca preset with nozzle-aware source/material priority.
+
+    Priority: User + matching diameter, User without diameter, System/Orca +
+    matching diameter, System/Orca without diameter. Within each tier, exact
+    material spelling outranks hyphen/space normalization. Explicitly wrong
+    diameters are never selected. Ambiguity fails closed.
+    """
     if not desired or not str(desired).strip():
         raise RuntimeError("No preset mapping for this material; selection skipped")
-    def split(name):
-        match = re.search(r"\s+@(User|System|Orca)$", name, re.I)
-        return (_match_key(name[:match.start()] if match else name),
-                1 if match and match.group(1).lower() in ("system", "orca") else 0)
+
+    desired_base, desired_diameter, _, _ = _preset_name_parts(desired)
+    target_diameter = nozzle_diameter if nozzle_diameter is not None else desired_diameter
+    if target_diameter is not None:
+        try:
+            target_diameter = float(str(target_diameter).replace(",", "."))
+        except (TypeError, ValueError, OverflowError):
+            target_diameter = None
+        if target_diameter is not None and (not math.isfinite(target_diameter) or target_diameter <= 0):
+            target_diameter = None
+
     def normalized(name):
-        return re.sub(r"[-\s]+", "", name)
-    base, _ = split(str(desired))
+        return re.sub(r"[-\s]+", "", _match_key(name))
+
     ranked = {}
     for name in dict.fromkeys(map(str, bundle.filaments.preset_names())):
-        candidate, source = split(name)
-        if candidate == base:
-            rank = source
-        elif normalized(candidate) == normalized(base):
-            rank = 2 + source
+        candidate_base, candidate_diameter, source_rank, user_suffix_rank = _preset_name_parts(name)
+        if _match_key(candidate_base) == _match_key(desired_base):
+            spelling_rank = 0
+        elif normalized(candidate_base) == normalized(desired_base):
+            spelling_rank = 1
         else:
             continue
-        if bundle.filaments.find_preset(name) is not None:
-            ranked.setdefault(rank, []).append(name)
+        if candidate_diameter is not None:
+            if target_diameter is None or not math.isclose(
+                    candidate_diameter, target_diameter, rel_tol=0.0, abs_tol=0.0005):
+                continue
+            diameter_rank = 0
+        else:
+            diameter_rank = 1
+        if bundle.filaments.find_preset(name) is None:
+            continue
+        # Preserve the established resolver hierarchy: exact spelling first,
+        # then User before System/Orca, then normalized spelling. Within each
+        # source/spelling tier, matching explicit diameter beats no diameter.
+        rank = (spelling_rank, source_rank, diameter_rank, user_suffix_rank)
+        ranked.setdefault(rank, []).append(name)
+
     if ranked:
-        matches = ranked[min(ranked)]
-        explicit = [n for n in matches if n.lower().endswith(" @user")]
-        if len(explicit) == 1:
-            return explicit[0]
+        best_rank = min(ranked)
+        matches = ranked[best_rank]
         if len(matches) == 1:
             return matches[0]
         raise RuntimeError("Ambiguous Orca preset: " + str(desired))
-    raise RuntimeError("No available matching Orca preset; selection skipped: " + str(desired))
+    suffix = (f" for {target_diameter:g} mm nozzle" if target_diameter is not None else "")
+    raise RuntimeError("No available matching Orca preset" + suffix + "; selection skipped: " + str(desired))
 
 
 _unavailable_presets = set()
 def resolve_channel_preset(bundle, desired, slot):
-    key = (str(active_printer_identity()), slot, str(desired))
+    diameter = active_printer_nozzle_diameter(slot)
+    key = (str(active_printer_identity()), slot, str(desired), diameter)
     try:
-        target = resolve_existing_preset(bundle, desired)
+        target = resolve_existing_preset(bundle, desired, diameter)
     except RuntimeError as exc:
         if key not in _unavailable_presets:
             debug_event("WARN", "filament_preset_unavailable", slot="S"+str(slot), desired=desired, reason=str(exc), action="keep_current_selection")
@@ -2091,6 +2340,18 @@ def run_background_bridge(capability):
 
         printer_name, printer_ip = active_printer_identity()
         printer_identity = (printer_name, printer_ip)
+        if getattr(capability, "nozzle_sync_pending", False):
+            capability.nozzle_sync_pending = False
+            if auto_enabled and profile_sync_enabled:
+                profile_sync_identity = printer_identity
+                profile_sync_started = time.monotonic()
+                profile_sync_ready_polls = 0
+                profile_sync_last_reason = None
+                debug_event("INFO", "nozzle_change_profile_sync_queued",
+                            printer=printer_name, reason="ffz_nozzle_registry_changed")
+            else:
+                debug_event("INFO", "nozzle_change_profile_sync_skipped",
+                            reason="auto_apply_or_spoolman_not_enabled")
         status_update["printer_name"] = printer_name or ""
         status_update["printer_ip"] = printer_ip or ""
         if last_printer_identity is not None and printer_identity != last_printer_identity:
@@ -2241,7 +2502,8 @@ def run_background_bridge(capability):
                                 mat, col, vendor, subtype = "PLA", "#B68A58", "Generic", "PLA-Wood"
 
                             mapped_preset = map_material_to_orca_preset(
-                                vendor, mat, subtype, filament_mapping
+                                vendor, mat, subtype, filament_mapping,
+                                active_printer_nozzle_diameter(i + 1)
                             )
 
                             try:
@@ -2603,6 +2865,7 @@ class FFZSyncCapability(orca.script.ScriptPluginCapabilityBase):
         self._migration_lock = threading.RLock()
         self.stop_event = threading.Event()
         self.settings_changed_event = threading.Event()
+        self.nozzle_sync_pending = False
         self.bg_thread = None
         self.apply_status_server = None
         self._stopping = False
