@@ -1,12 +1,12 @@
 # Known Issues and Limitations
 
-**FFZ Sync v1.5.0-beta.20-diag.17**
+**FFZ Sync v1.5.0-beta.20-diag.20**
 
 Originally created and developed by **SnowmanDK**.
 
 FFZ Sync is experimental software. This document describes known issues, technical limitations and functionality requiring further validation.
 
-Active development by the original author has been discontinued. The issues described below remain available for future community development.
+Development by the original author continues on a low-activity basis as time permits. The issues below remain open for future work or community contributions.
 
 ---
 
@@ -307,11 +307,11 @@ Automatic migration from older OrcAFC installations is not supported.
 
 ---
 
-## 16. Planned diag.18 Improvements
+## 16. Remaining Maintenance Improvements
 
-**Status:** Not implemented
+**Status:** Deferred — not included in diag.20
 
-The following improvements were planned but were not completed:
+The following maintenance improvements were originally planned for diag.18 but remain outstanding:
 
 - User-configurable printer commissioning date.
 - Improved automatic fan maintenance interval calculation.
@@ -328,64 +328,36 @@ These improvements remain potential tasks for future community development.
 
 ## 17. Historical Job Blocks New Component Usage Registration
 
-**Status:** Confirmed defect — unresolved; manual workaround verified
+**Status:** Fixed for clean installations in diag.18 — verified on Creator 5 Pro
 
-**Priority:** Critical for reliable tracking on existing printers.
+### Original symptoms
 
-### Symptoms
+In diag.17, the history scanner could stop at an older job that predated FFZ Sync tracking or lacked sufficient physical nozzle assignment history. The scanner then failed to advance its history checkpoint, which could prevent subsequent completed jobs from being registered.
 
-- Live nozzle and extruder usage estimates may appear during printing, but completed jobs do not increase stored lifetime values.
-- The diagnostic log repeatedly reports `nozzle_history_scan_blocked` with reason `no_assignment_coverage_or_unsupported_gcode`.
-- History scans repeatedly report `candidates:1`, `assignment_coverage:0` and `newly_recorded:0`.
-- Assigning all currently installed nozzles does not resolve missing historical assignment coverage.
+Typical diagnostic messages included:
 
-### Root Cause
+- `nozzle_history_scan_blocked` with reason `no_assignment_coverage_or_unsupported_gcode`.
+- History scans reporting `candidates:1`, `assignment_coverage:0` and `newly_recorded:0`.
 
-The diag.17 history scanner processes jobs chronologically. If an older job cannot be estimated or attributed to a physical nozzle, it stops rather than advancing its history checkpoint. This protects against silently losing uncredited jobs, but can block every subsequent job when the older job predates FFZ Sync tracking. Extruder usage registration can also be affected.
+### Fix and validation
 
-### Verified Workaround for a Clean Installation
+The first-install history baseline handling was corrected in diag.18. On a clean installation, FFZ Sync now establishes a safe history baseline instead of allowing older, pre-tracking jobs to block the scanner.
 
-**Warning:** This is a manual data-file edit, not a general repair procedure. Advancing a checkpoint skips earlier jobs. Only use this procedure when you can establish a reliable boundary between historical jobs that should not be credited and new jobs that should be tracked. Never advance past an eligible, uncredited job. If an existing checkpoint or usage records are present, seek assistance rather than overwriting them.
+The fix was tested on a Flashforge Creator 5 Pro using a clean FFZ Sync installation:
 
-1. Ensure no print is running. Close Orca Slicer completely.
-2. Back up the entire `%APPDATA%\OrcaSlicer\FFZ Sync\` directory to a separate location.
-3. Retrieve Moonraker history in a browser using your printer's actual Moonraker base URL, for example `http://PRINTER_IP/server/history/list?limit=50&order=desc`. Use the actual Moonraker port if required. Retrieve additional history if necessary.
-4. Identify the last relevant terminal job that ended before tracking began, ensuring no eligible uncredited jobs would be skipped. Record its exact `job_id` and numeric `end_time` (Unix timestamp in seconds). Do not use the start time, the current time or the first new print's end time.
-5. Open `nozzle_registry.json` in the FFZ Sync data directory using a plain-text editor. Preserve all existing nozzle entries, assignments, service records and usage records.
-6. Add the top-level `history_checkpoints` object if it is absent. The key must match the printer address used in the registry's assignment history. The following is the actual example from the test installation, not a universal configuration:
+1. The initial history baseline was established automatically at job `0000A3`.
+2. The subsequent completed job `0000A4` was detected and its component usage was registered.
+3. The test confirmed that the new job was not blocked by older history.
 
-```json
-{
-  "history_checkpoints": {
-    "192.168.1.8": {
-      "last_processed_end_time": 1796122776.183595,
-      "last_processed_job_id": "0000A0"
-    }
-  }
-}
-```
+This confirms the first-install baseline fix for the tested Creator 5 Pro configuration. It does not imply that every legacy installation with an already-existing blocked or manually edited checkpoint is automatically repaired.
 
-Merge this property into the existing JSON object; do not replace the entire file with this example. Substitute your own printer key, timestamp and job ID. Ensure valid JSON syntax, including commas between adjacent properties. Do not edit the extruder registry or pending transaction files as part of this workaround. If pending transaction files exist, seek assistance before editing.
+### Existing installations
 
-7. Save the registry and restart Orca Slicer. Check the diagnostic log using ALL EVENTS if necessary. Verify that eligible completed jobs are registered, lifetime values increase appropriately and the checkpoint advances. If the warning persists or unexpected changes occur, close Orca Slicer and investigate before continuing; retain the backup.
-8. Restart again and verify that the same job is not credited twice. Complete a new test print and confirm automatic registration without further manual edits.
+If an installation still reports a blocked history scan, do not manually advance or overwrite its checkpoint. Preserve the FFZ Sync data directory and diagnostic log so the existing checkpoint and assignment history can be examined safely. The old manual checkpoint-edit workaround is no longer the recommended procedure.
 
-### Validation on Creator 5 Pro — 2 December 2026
+### Remaining validation
 
-The historical checkpoint was set to job `0000A0`, the last completed job before the clean-install tracking test. Job `0000A1`, a four-color print, was then registered successfully. The nozzle and extruder lifetime increments agreed within rounding. A restart did not register the job again. A second identical print, `0000A2`, was registered automatically, and its final per-tool estimates matched the provisional estimates in the diagnostic log.
-
-| Tool | Estimated usage per test print (hours) |
-|---|---:|
-| S1 | 0.018199 |
-| S2 | 0.029568 |
-| S3 | 0.020006 |
-| S4 | 0.018300 |
-
-These are G-code-based estimates, not measured physical operating hours. The test verifies the workaround for this configuration, not every possible history recovery scenario.
-
-### Planned Improvement
-
-Initialize a safe tracking boundary for new installations without crediting jobs that predate valid physical assignments. Preserve existing checkpoints and eligible uncredited jobs. Distinguish permanently unattributable historical jobs from recoverable failures, and suppress repeated identical warnings without concealing new failures. Add regression tests for clean installation with existing history, subsequent registration, restart recovery and duplicate prevention.
+Additional regression coverage and testing on other supported printer configurations remain useful. The verified clean-install fix should not be confused with a general repair or migration tool for damaged or inconsistent historical data.
 
 ---
 

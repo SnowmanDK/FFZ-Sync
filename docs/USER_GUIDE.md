@@ -1,6 +1,6 @@
 # FFZ Sync — User Guide
 
-**Version: 1.5.0-beta.20-diag.17**
+**Version: 1.5.0-beta.20-diag.20**
 
 Originally created and developed by **SnowmanDK**.
 
@@ -31,7 +31,7 @@ The main control panel provides access to filament information, synchronization 
 
 ![FFZ Sync control panel in dark theme](images/main-panel-dark.png)
 
-*FFZ Sync diag.17 running on a Creator 5 Pro in Orca Slicer.*
+*FFZ Sync running on a Creator 5 Pro in Orca Slicer. Screenshot from an earlier diag.17 build.*
 
 [View the control panel in light theme](images/main-panel-light.png).
 
@@ -75,7 +75,7 @@ Enter the server base URL in Settings, click **Save URL**, approve the recognize
 
 ![Verified Spoolman setup](images/spoolman-setup-complete.png)
 
-In diag.17, **Test Connection** can incorrectly report that reactivation and network approval are required even after successful verification and actual spool retrieval. Restarting Orca did not resolve this in testing. Use actual spool retrieval and synchronization results to assess connectivity; see [Known Issues](../KNOWN_ISSUES.md).
+A false **Test Connection** permission error was observed in diag.17 despite successful verification and spool retrieval. The issue remains under investigation. In that case, verify actual spool retrieval and synchronization; see [Known Issues](../KNOWN_ISSUES.md).
 
 ### Remaining Filament
 
@@ -202,7 +202,7 @@ Manufacturer-specific filament presets are evaluated in the following order:
 
 Normalization accommodates supported naming variations, including differences involving hyphens.
 
-If no manufacturer-specific match is available, FFZ Sync may consider generic presets of the same material type using the same matching priority.
+If no manufacturer-specific match is available, FFZ Sync may consider generic presets of the same material type. Generic fallback uses suitable System/Orca presets and avoids selecting a generic profile that explicitly declares a different nozzle diameter.
 
 ### Example
 
@@ -217,9 +217,15 @@ If an appropriate manufacturer-specific preset is unavailable, a compatible gene
 
 ### User and System Presets
 
-An exact user preset has priority over an exact system preset.
+An exact User preset has priority over an exact System preset. An exact System preset has priority over a User preset that only matches after normalization. When Orca's preset API omits source suffixes from names, FFZ Sync uses preset metadata to identify the source.
 
-However, an exact system preset has priority over a user preset that only matches after normalization.
+### Nozzle Diameter Fallback
+
+The active Orca printer preset provides the nozzle diameter used for matching. Exact diameter matches are preferred. If no exact branded match exists, FFZ Sync can select the nearest available diameter among the matching branded User presets and records a warning describing the fallback. If no suitable branded User preset exists, it can use an appropriate generic System/Orca preset without selecting a profile that declares a different nozzle diameter.
+
+### Nylon and PA
+
+Nylon is treated as a polyamide material family. FFZ Sync prefers a Generic Nylon preset when available; if none exists, it can use Generic PA. PA-CF and PA-GF remain distinct materials and are not silently replaced with plain PA.
 
 ### Unsupported Materials
 
@@ -381,9 +387,9 @@ Both nozzle and extruder views display provisional additional usage during print
 
 ![Live extruder usage](images/extruder-hours-during-print.png)
 
-The initial test screenshots may show historical scan warnings caused by the known first-installation checkpoint issue. Live tracking continued to work despite that blockage.
+The following screenshots and measurements document the original diag.17 investigation of the first-installation history blockage. They are retained as historical validation evidence, not as instructions for current installations. The issue was subsequently fixed for clean installations in diag.18.
 
-After applying the documented workaround, two identical four-color jobs (0000A1 and 0000A2) were registered. The second job was registered automatically, and its final estimates matched its provisional estimates exactly:
+During the original diag.17 test, a manual checkpoint recovery allowed two four-color jobs (0000A1 and 0000A2) to be registered. The second job was registered automatically, and its final estimates matched its provisional estimates exactly:
 
 | Tool | Estimated hours per job | Extrusion moves |
 |---|---:|---:|
@@ -400,9 +406,9 @@ These are matching G-code estimates, not validation against measured physical op
 
 ![Extruder lifetime after both prints](images/extruder-hours-after-print-fixed.png)
 
-### First-installation History Blockage
+### First-installation History Checkpoint
 
-Older jobs without valid assignment coverage can block later jobs in diag.17. Repeated `nozzle_history_scan_blocked` warnings may appear even after all current nozzles are assigned. See [Known Issues](../KNOWN_ISSUES.md) for the verified checkpoint workaround. Do not blindly skip historical jobs on an existing installation, as uncredited usage may be lost.
+The first-install history blockage found in diag.17 was fixed in diag.18 and verified on a clean Creator 5 Pro installation. The fix establishes a safe baseline before subsequent jobs are processed. It does not automatically repair inconsistent checkpoints on existing installations. See [Known Issues](../KNOWN_ISSUES.md).
 
 ### Interrupted and Cancelled Prints
 
@@ -434,7 +440,7 @@ Extruder tracking is separate from physical nozzle tracking.
 
 ![Extruder Manager](images/extruder-manager.png)
 
-*Physical extruder assignments, lifetime and independent maintenance tasks. This diag.17 screenshot also illustrates the known initial gear baseline and automatic fan interval limitations described in section 12.*
+*Physical extruder assignments, lifetime and independent maintenance tasks. This earlier screenshot also illustrates the known initial gear baseline and automatic fan interval limitations described in section 12.*
 
 Replacing a nozzle does not replace the physical extruder.
 
@@ -582,7 +588,7 @@ The automatic interval calculation uses average daily printer usage.
 | 5 to less than 10 hours | 6 months |
 | 10 hours or more | 3 months |
 
-In diag.17, automatic calculation requires at least 90 days of usable Moonraker history. The clean-install test did not meet this requirement; automatic intervals were unavailable.
+Automatic fan interval calculation requires at least 90 days of usable Moonraker history. The clean-install test did not meet this requirement; automatic intervals were unavailable.
 
 A configurable printer commissioning date has not yet been implemented.
 
@@ -594,7 +600,7 @@ The Feed Motor Gear maintenance interval is based on 3,000 operating hours.
 
 This interval is a maintenance reminder, not a guarantee of component lifetime.
 
-**Known issue in diag.17:** Previously accumulated extruder lifetime may not be correctly reflected in the initial Feed Motor Gear service baseline.
+**Known issue:** Previously accumulated extruder lifetime may not be correctly reflected in the initial Feed Motor Gear service baseline.
 
 For example, an extruder with 1,000 existing operating hours should already have consumed approximately one-third of its initial 3,000-hour maintenance interval if no previous gear service has been performed.
 
@@ -792,8 +798,8 @@ The WHL installation package does not contain your accumulated personal tracking
 | Incorrect filament preset | Check manufacturer, material and available Orca presets |
 | Mixed channel not updated | Verify whether mixed-channel protection applies |
 | Auto Apply not working | Check settings, connectivity and diagnostic logs |
-| Missing nozzle hours | Check assignment history, G-code availability and checkpoints; see the first-installation history blockage in Known Issues |
-| Test Connection reports missing approval despite working spool retrieval | Known diag.17 false failure; verify actual spool retrieval and synchronization |
+| Missing nozzle hours | Check assignment history, G-code availability and checkpoints; the first-install history baseline fix does not automatically repair inconsistent existing checkpoints |
+| Test Connection reports missing approval despite working spool retrieval | Known false failure observed in diag.17; verify actual spool retrieval and synchronization |
 | Orca channel colors differ from FFZ | Adjust Orca colors manually; the plugin API does not expose independent color changes |
 | Incorrect extruder lifetime | Review historical estimates and manual input |
 | Fan interval unavailable | Check available Moonraker history and manual interval options |
@@ -823,7 +829,7 @@ https://github.com/SnowmanDK/FFZ-Sync/issues
 
 Remove passwords, API keys, private network information and other sensitive information before submitting diagnostic logs.
 
-Active development by the original author has been discontinued.
+Development by the original author continues on a low-activity basis as time permits. There is no fixed release schedule, and response times or future support cannot be guaranteed.
 
 Future updates, bug fixes and technical support are not guaranteed.
 

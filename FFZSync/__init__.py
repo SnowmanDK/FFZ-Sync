@@ -3,7 +3,7 @@ import math
 # [tool.orcaslicer.plugin]
 # name = "FFZ Sync"
 # description = "Automatic pairing of filament profiles based on AFC lane data with integrated config UI"
-# version = "1.5.0-beta.20-diag.19"
+# version = "1.5.0-beta.20-diag.20"
 # ///
 
 import orca
@@ -42,7 +42,7 @@ _live_estimate_cache = {}
 _progress_lock = threading.RLock()
 _nozzle_lock = threading.RLock()
 _extruders = ExtruderRegistry(USER_CONFIG_DIR)
-PLUGIN_VERSION = "1.5.0-beta.20-diag.19"
+PLUGIN_VERSION = "1.5.0-beta.20-diag.20"
 # Hosts captured when permissions are requested; saving a new host does not grant access.
 _declared_http_hosts = set()
 SETTINGS_SCHEMA_VERSION = 1
@@ -1154,7 +1154,7 @@ class _ApplyStatusHandler(BaseHTTPRequestHandler):
                 # Orca documents path/query/port URLs as exact-URL grants.
                 # This is a permission probe only, NOT a Spoolman health check.
                 probe = f"{parsed.scheme}://{parsed.hostname}"
-                req = urllib.request.Request(probe, headers={"User-Agent": "FFZSync/1.5.0-beta.20-diag.19"})
+                req = urllib.request.Request(probe, headers={"User-Agent": "FFZSync/1.5.0-beta.20-diag.20"})
                 outcome = "reachable"
                 try:
                     with urllib.request.urlopen(req, timeout=3) as response:
@@ -1199,7 +1199,7 @@ class _ApplyStatusHandler(BaseHTTPRequestHandler):
                     raise ValueError("Invalid printer host")
                 target = "http://" + parsed.hostname + ":7125/server/database/item?namespace=lane_data"
                 debug_event("INFO", "printer_access_probe_requested", host=parsed.hostname)
-                req = urllib.request.Request(target, headers={"User-Agent": "FFZ Sync/1.5.0-beta.20-diag.19"})
+                req = urllib.request.Request(target, headers={"User-Agent": "FFZ Sync/1.5.0-beta.20-diag.20"})
                 outcome = "reachable"
                 try:
                     with urllib.request.urlopen(req, timeout=3) as response:
@@ -1899,62 +1899,181 @@ def sync_orca_nozzle_diameters_from_registry(registry):
             "transaction_selection_changed": bool(getattr(commit, "selection_changed", False))}
 
 
+def resolve_filament_fallback(bundle, vendor, material, nozzle_diameter):
+    """Resolve the ordered branded and generic fallback chain to an actual Orca preset."""
+    vendor_name = str(vendor or "").strip()
+    material_name = str(material or "").strip()
+    branded_base = (vendor_name + " " + material_name).strip()
+    target = None
+    if nozzle_diameter is not None:
+        try:
+            target = float(str(nozzle_diameter).replace(",", "."))
+        except (TypeError, ValueError, OverflowError):
+            target = None
+        if target is not None and (not math.isfinite(target) or target <= 0):
+            target = None
+
+    def normalized(value):
+        return re.sub(r"[-\s]+", "", _match_key(value))
+
+    names = list(dict.fromkeys(map(str, bundle.filaments.preset_names())))
+
+    def preset_source(name):
+        preset = bundle.filaments.find_preset(name)
+        if preset is None:
+            return ""
+        is_user = getattr(preset, "is_user", None)
+        if callable(is_user):
+            try:
+                if bool(is_user()):
+                    return "user"
+            except Exception:
+                pass
+        elif is_user is not None and bool(is_user):
+            return "user"
+        is_system = getattr(preset, "is_system", None)
+        if callable(is_system):
+            try:
+                is_system = is_system()
+            except Exception:
+                is_system = None
+        if is_system is not None and bool(is_system):
+            return "system"
+        source_match = re.search(r"\s+@(User|System|Orca)$", name, re.I)
+        return source_match.group(1).casefold() if source_match else ""
+
+    # Preserve the established priority: exact User, exact System/Orca,
+    # normalized User, normalized System/Orca. Within each tier, a matching
+    # nozzle annotation wins over an unannotated preset. Never use a
+    # wrong-diameter System preset.
+    branded = []
+    nearest_user = []
+    for name in names:
+        base, diameter, _, _ = _preset_name_parts(name)
+        source = preset_source(name)
+        if source not in ("user", "system", "orca"):
+            continue
+        if _match_key(base) == _match_key(branded_base):
+            spelling_rank = 0
+        elif normalized(base) == normalized(branded_base):
+            spelling_rank = 1
+        else:
+            continue
+        if diameter is None:
+            source_rank = 0 if source == "user" else 1
+            branded.append(((spelling_rank, source_rank, 1, 0.0), name,
+                            "user_preset_without_nozzle_annotation" if source == "user"
+                            else "system_preset_without_nozzle_annotation"))
+            continue
+        if target is not None and math.isclose(
+                diameter, target, rel_tol=0.0, abs_tol=0.0005):
+            source_rank = 0 if source == "user" else 1
+            branded.append(((spelling_rank, source_rank, 0, 0.0), name,
+                            "exact_user_nozzle_match" if source == "user"
+                            else "exact_system_nozzle_match"))
+        elif source == "user" and target is not None:
+            nearest_user.append(((spelling_rank, abs(target - diameter), diameter),
+                                 name, "nearest_user_nozzle_diameter"))
+
+    if branded:
+        branded.sort(key=lambda item: item[0])
+        best = branded[0]
+        if len(branded) > 1 and branded[1][0] == best[0]:
+            raise RuntimeError("Ambiguous branded filament preset: " + branded_base)
+        reason = best[2]
+        level = {
+            "exact_user_nozzle_match": 1,
+            "exact_system_nozzle_match": 2,
+            "user_preset_without_nozzle_annotation": 3,
+            "system_preset_without_nozzle_annotation": 4,
+        }[reason]
+        return best[1], level, reason
+
+    # Only after all exact/normalized branded matches have been considered
+    # may a differently-sized branded User profile be used.
+    if nearest_user:
+        nearest_user.sort(key=lambda item: item[0])
+        best = nearest_user[0]
+        if len(nearest_user) > 1 and nearest_user[1][0] == best[0]:
+            raise RuntimeError("Ambiguous nearest User filament preset: " + branded_base)
+        return best[1], 5, best[2]
+
+    # Nylon is the primary material identity; PA is its compatibility alias.
+    generic_materials = [material_name]
+    if _match_key(material_name) == "nylon":
+        generic_materials.append("PA")
+    generic_bases = ["Generic " + name for name in generic_materials]
+    if _match_key(material_name) in ("pla-hs", "plahs"):
+        generic_bases.append("Generic PLA")
+    for fallback_index, generic_base in enumerate(generic_bases, start=6):
+        candidates = []
+        for name in names:
+            base, diameter, _, _ = _preset_name_parts(name)
+            source = preset_source(name)
+            if source not in ("system", "orca") or _match_key(base) != _match_key(generic_base):
+                continue
+            if diameter is not None and (target is None or not math.isclose(
+                    diameter, target, rel_tol=0.0, abs_tol=0.0005)):
+                continue
+            if bundle.filaments.find_preset(name) is not None:
+                candidates.append((0 if diameter is not None else 1, name))
+        if candidates:
+            candidates.sort(key=lambda item: item[0])
+            best_rank = candidates[0][0]
+            best = [name for rank, name in candidates if rank == best_rank]
+            if len(best) != 1:
+                raise RuntimeError("Ambiguous System Generic fallback: " + generic_base)
+            return best[0], fallback_index, "system_generic_material_fallback"
+
+    raise RuntimeError(
+        "No compatible branded User or System Generic preset found for " +
+        branded_base + (f" at {target:g} mm" if target is not None else "")
+    )
+
 _vendor_preset_log_state = {}
 
 
 def vendor_material_preset(vendor, material, subtype, mapping, nozzle_diameter=None):
-    """Resolve the manufacturer's own preset before considering generic mappings.
-
-    Return None only when no matching branded preset exists for this nozzle.
-    Return False when resolution is ambiguous or the Orca lookup itself failed;
-    callers must fail closed in those cases instead of silently choosing Generic.
-    Repeated polling of the same unresolved state is logged only once. A changed
-    failure reason, printer, nozzle diameter, or a successful resolution resets it.
-    """
+    """Resolve branded User presets and log every non-exact fallback once."""
     if not vendor or _match_key(vendor) in ("generic", "unknown", "none"):
         return None
     desired = str(vendor).strip() + " " + str(material).strip()
     state_key = (str(active_printer_identity()), _match_key(vendor),
                  _match_key(material), nozzle_diameter)
-
-    def log_state(level, event, signature, **details):
-        if _vendor_preset_log_state.get(state_key) != signature:
-            debug_event(level, event, **details)
-            _vendor_preset_log_state[state_key] = signature
-
     try:
-        resolved = resolve_existing_preset(orca.host.preset_bundle(), desired, nozzle_diameter)
-        _vendor_preset_log_state.pop(state_key, None)
-        return resolved
+        selected, level, reason = resolve_filament_fallback(
+            orca.host.preset_bundle(), vendor, material, nozzle_diameter
+        )
+        if level > 1:
+            signature = ("fallback", selected, level, reason)
+            if _vendor_preset_log_state.get(state_key) != signature:
+                debug_event("WARN", "filament_preset_fallback",
+                            vendor=str(vendor), material=str(material), requested=desired,
+                            nozzle_diameter=nozzle_diameter, selected=selected,
+                            fallback_level=level, reason=reason, exact_match=False)
+                _vendor_preset_log_state[state_key] = signature
+        else:
+            _vendor_preset_log_state.pop(state_key, None)
+        return selected
     except RuntimeError as exc:
         reason = str(exc)
-        if reason.startswith("No available matching Orca preset"):
-            log_state(
-                "WARN", "vendor_filament_preset_unavailable",
-                ("unavailable", reason),
-                vendor=str(vendor), material=str(material), desired=desired,
-                nozzle_diameter=nozzle_diameter, reason=reason,
-                fallback="generic_material_preset"
-            )
-            return None
-        log_state(
-            "WARN", "vendor_filament_preset_resolution_blocked",
-            ("blocked", reason),
-            vendor=str(vendor), material=str(material), desired=desired,
-            nozzle_diameter=nozzle_diameter, reason=reason,
-            action="keep_current_selection"
-        )
+        signature = ("unavailable", reason)
+        if _vendor_preset_log_state.get(state_key) != signature:
+            debug_event("WARN", "filament_preset_fallback_unavailable",
+                        vendor=str(vendor), material=str(material), requested=desired,
+                        nozzle_diameter=nozzle_diameter, reason=reason,
+                        action="keep_current_selection")
+            _vendor_preset_log_state[state_key] = signature
         return False
     except Exception as exc:
         reason = f"{type(exc).__name__}: {exc}"
-        log_state(
-            "ERROR", "vendor_filament_preset_lookup_failed",
-            ("error", reason),
-            vendor=str(vendor), material=str(material), desired=desired,
-            nozzle_diameter=nozzle_diameter,
-            error_type=type(exc).__name__, error=str(exc),
-            action="keep_current_selection"
-        )
+        signature = ("error", reason)
+        if _vendor_preset_log_state.get(state_key) != signature:
+            debug_event("ERROR", "vendor_filament_preset_lookup_failed",
+                        vendor=str(vendor), material=str(material), requested=desired,
+                        nozzle_diameter=nozzle_diameter, error_type=type(exc).__name__,
+                        error=str(exc), action="keep_current_selection")
+            _vendor_preset_log_state[state_key] = signature
         return False
 
 
@@ -1964,23 +2083,16 @@ def map_material_to_orca_preset(vendor, material, subtype, filament_mapping=None
     mat = str(material or "").strip()
     if _match_key(mat) in ("", "unknown", "empty", "none"):
         return None
-    lookup = {_match_key(k): str(v).strip() for k,v in mapping.items() if v}
-
-    # Manufacturer identity has priority over generic/custom material aliases.
-    # A configured generic mapping must never shadow a usable branded profile.
     branded = vendor_material_preset(vendor, mat, subtype, mapping, nozzle_diameter)
     if branded is False:
         return None
     if branded:
         return branded
-
-    # Only after the branded preset is genuinely unavailable may explicit
-    # subtype/vendor aliases or the generic material fallback be considered.
-    for key in (_match_key(subtype), _match_key(str(vendor)+" "+mat)):
+    lookup = {_match_key(k): str(v).strip() for k, v in mapping.items() if v}
+    for key in (_match_key(subtype), _match_key(str(vendor) + " " + mat)):
         if key in lookup and key != _match_key(mat):
             return lookup[key]
     return lookup.get(_match_key(mat), "Generic " + mat)
-
 
 def apply_preset_to_slot(slot_number, target):
     """Select one existing preset; never edit preset parameters."""
@@ -2069,6 +2181,9 @@ def resolve_existing_preset(bundle, desired, nozzle_diameter=None):
 
 _unavailable_presets = set()
 def resolve_channel_preset(bundle, desired, slot):
+    # The mapping stage may return an already validated nearest-size fallback.
+    if desired and bundle.filaments.find_preset(desired) is not None:
+        return desired
     diameter = active_printer_nozzle_diameter(slot)
     key = (str(active_printer_identity()), slot, str(desired), diameter)
     try:

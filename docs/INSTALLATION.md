@@ -1,6 +1,6 @@
 # FFZ Sync — Installation Guide
 
-**Version: 1.5.0-beta.20-diag.17**
+**Version: 1.5.0-beta.20-diag.20**
 
 Originally created and developed by **SnowmanDK**.
 
@@ -94,11 +94,11 @@ https://github.com/SnowmanDK/FFZ-Sync/releases
 
 Locate the release for:
 
-**v1.5.0-beta.20-diag.17**
+**v1.5.0-beta.20-diag.20**
 
 Download the following installation package:
 
-`ffzsync-1.5.0b20.dev17-py3-none-any.whl`
+`ffzsync-1.5.0b20.dev20-py3-none-any.whl`
 
 ### Which File Should I Download?
 
@@ -220,7 +220,7 @@ See [Known Issues](../KNOWN_ISSUES.md) for details.
 
 Spoolman is required for filament synchronization.
 
-Component management without Spoolman was verified on the Creator 5 Pro during a clean diag.17 installation. Moonraker must remain accessible. Filament synchronization is unavailable until Spoolman is configured. Single-tool operation without AFC data remains experimental and requires additional hardware testing.
+Component management without Spoolman was verified on the Creator 5 Pro during clean-install testing. Moonraker must remain accessible. Filament synchronization is unavailable until Spoolman is configured. Single-tool operation without AFC data remains experimental and requires additional hardware testing.
 
 ## 8. Verify Printer and AFC Connectivity
 
@@ -324,11 +324,9 @@ The recorded lifetime belongs to the physical nozzle, not simply its current too
 
 ![Physical nozzle assignment](images/nozzle-assignment-complete.png)
 
-### Important: initial history tracking in diag.17
+### Initial history tracking
 
-On a clean installation with existing Moonraker print history, an older job without valid historical nozzle assignments can block subsequent usage registration. The warning `nozzle_history_scan_blocked` with reason `no_assignment_coverage_or_unsupported_gcode` may repeat even after all current nozzles have been assigned.
-
-Live estimates may still work while permanent registration is blocked. A manually initialized per-printer history checkpoint resolved this issue in testing, allowing two subsequent job registrations and a restart without duplicate credit. See [Known Issues](../KNOWN_ISSUES.md) for the workaround and its precautions. Do not blindly advance a checkpoint: doing so can skip legitimate unrecorded usage. Back up the complete data directory before any manual registry edits.
+The first-install history checkpoint issue found in diag.17 was fixed in diag.18. A clean installation on the Creator 5 Pro established a safe baseline and subsequently registered job usage without the old historical job blockage. Existing installations with previously blocked or manually edited checkpoints are not automatically repaired. See [Known Issues](../KNOWN_ISSUES.md) for details.
 
 ## 12. Configure Extruder Tracking
 
@@ -361,9 +359,9 @@ Entering `274.57` does not mean 274 hours and 57 minutes.
 
 ### Known Maintenance Limitations
 
-The initial Feed Motor Gear maintenance baseline and automatic fan maintenance interval calculations have known limitations in diag.17.
+The initial Feed Motor Gear maintenance baseline and automatic fan maintenance interval calculations remain known limitations in diag.20.
 
-The initial feed gear service baseline is set to the entered extruder lifetime, so the service counter starts at zero rather than reflecting earlier usage. Automatic fan intervals require at least 90 days of Moonraker history; manual interval configuration is available. A configurable printer commissioning date is not implemented in this release.
+The initial feed gear service baseline is set to the entered extruder lifetime, so the service counter starts at zero rather than reflecting earlier usage. Automatic fan intervals require at least 90 days of Moonraker history; manual interval configuration is available. A configurable printer commissioning date is not implemented in diag.20.
 
 Review [Known Issues and Limitations](../KNOWN_ISSUES.md) before relying on these maintenance calculations.
 
@@ -499,11 +497,11 @@ If **Verify URL** succeeds and actual spool information is retrieved, a failing 
 - Consider whether historical G-code or Moonraker records are missing.
 - Review the known limitations of G-code-based usage estimation.
 
-If repeated `nozzle_history_scan_blocked` warnings prevent new jobs from being recorded, consult the history initialization workaround in [Known Issues](../KNOWN_ISSUES.md). Do not reset component lifetimes or delete the registry to clear this warning.
+If repeated `nozzle_history_scan_blocked` warnings prevent new jobs from being recorded, preserve the FFZ Sync data directory and diagnostic logs and consult [Known Issues](../KNOWN_ISSUES.md). The diag.18 clean-install fix does not automatically repair inconsistent checkpoints on existing installations. Do not reset component lifetimes or delete the registry to clear this warning.
 
 ### Maintenance Information Appears Incorrect
 
-Review the known limitations affecting automatic fan intervals and Feed Motor Gear maintenance baselines in diag.17.
+Review the remaining maintenance limitations affecting automatic fan intervals and Feed Motor Gear baselines in [Known Issues](../KNOWN_ISSUES.md).
 
 Do not reset component lifetime values simply to clear a maintenance warning.
 
@@ -521,7 +519,7 @@ https://github.com/SnowmanDK/FFZ-Sync/issues
 
 When sharing diagnostic logs, remove passwords, API keys, private network addresses and other sensitive information.
 
-Active development by the original author has been discontinued. Future updates, bug fixes and technical support are not guaranteed.
+Development by the original author continues on a low-activity basis as time permits. There is no fixed release schedule, and response times or future support cannot be guaranteed. Future updates, bug fixes and technical support are not guaranteed.
 
 ## 19. License and Attribution
 

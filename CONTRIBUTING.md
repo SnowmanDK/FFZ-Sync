@@ -6,7 +6,7 @@ FFZ Sync was originally created and developed by **SnowmanDK** and is being made
 
 ## Project Status
 
-Active development by the original author has been discontinued.
+Development by the original author continues on a low-activity basis as time permits. There is no fixed release schedule, and contributions or questions may not receive an immediate response.
 
 Community contributions, bug fixes, improvements and independent forks are welcome.
 

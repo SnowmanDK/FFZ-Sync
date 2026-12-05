@@ -1,6 +1,6 @@
 # FFZ Sync — Development Guide
 
-**Version: 1.5.0-beta.20-diag.17**
+**Version: 1.5.0-beta.20-diag.20**
 
 Originally created and developed by **SnowmanDK**.
 
@@ -8,7 +8,7 @@ Originally created and developed by **SnowmanDK**.
 
 This document provides technical information for developers who wish to maintain, modify or continue the development of FFZ Sync.
 
-Active development by the original author has been discontinued.
+Development by the original author continues on a low-activity basis as time permits. There is no fixed release schedule, and response times or future support cannot be guaranteed.
 
 The complete source code is being made publicly available under the GNU General Public License v3.0 to allow further community development.
 
@@ -184,7 +184,7 @@ Plugin metadata is present in two locations:
 
 Keep both metadata files consistent.
 
-The diag.17 metadata contains:
+The historical diag.17 metadata contained:
 
 ```json
 {
@@ -211,7 +211,7 @@ Important values include:
 
 Defines additional files included in the source distribution.
 
-The original diag.17 manifest explicitly includes:
+The historical diag.17 manifest explicitly included:
 
 ```text
 include FFZSync/config.json
@@ -323,9 +323,9 @@ The reported G-code file position is not guaranteed to represent physically exec
 
 Changes to checkpoint handling must preserve protection against duplicate usage registration and accidental deletion of active or pending records.
 
-### History checkpoint initialization defect (P0)
+### History checkpoint initialization defect (historical diag.17 issue)
 
-**Status:** Reproduced on diag.17; unresolved in the source code. A manual recovery was verified on December 2, 2026.
+**Status:** Fixed for clean installations in diag.18; verified on Creator 5 Pro. This section preserves the original diagnosis and manual recovery notes for historical context.
 
 The relevant implementation is `update_nozzle_usage_from_history(printer_ip)` in `FFZSync/__init__.py` (approximately lines 749–863 in the original diag.17 source). The helpers `_history_checkpoint` and `_checkpoint_after` are near lines 353–374.
 
@@ -357,9 +357,9 @@ On the clean Creator 5 Pro installation, older jobs `00006F` and subsequently `0
 | S3 | 0.020006 | 692 |
 | S4 | 0.018300 | 642 |
 
-The first recovery was confirmed in the nozzle and extruder registries. The second job's log reported matching provisional and final nozzle estimates. These are nominal G-code estimates, not measured operating time. The manual recovery did not require editing the extruder registry. See [Known Issues](../KNOWN_ISSUES.md) for the user-facing workaround and precautions. Never copy a checkpoint from another printer or advance past legitimate uncredited jobs.
+The first recovery was confirmed in the nozzle and extruder registries. The second job's log reported matching provisional and final nozzle estimates. These are nominal G-code estimates, not measured operating time. The manual recovery did not require editing the extruder registry. This was a historical diag.17 manual recovery procedure, not the recommended procedure for diag.20. The clean-install fix is documented in [Known Issues](../KNOWN_ISSUES.md). Never copy a checkpoint from another printer or manually advance past legitimate uncredited jobs.
 
-#### Proposed implementation and regression coverage
+#### Additional regression coverage
 
 - Establish an explicit per-printer tracking boundary for a genuinely new registry, without crediting jobs predating reliable physical assignments.
 - Preserve existing checkpoints and legacy migration behavior; never replace an established checkpoint with the latest job merely because the scanner encounters an error.
@@ -368,7 +368,7 @@ The first recovery was confirmed in the nozzle and extruder registries. The seco
 - Test clean installation with old history, a first valid multi-tool print, repeated scans, restart, equal end timestamps, missing G-code, incomplete assignments, assignment changes during printing, interrupted jobs, history-window gaps and failed registry writes.
 - Verify that historical baseline hours, nozzle and extruder lifetime, and independent maintenance records are preserved; confirm that live estimates are not credited twice.
 
-This is proposed work, not an implemented fix. The existing automated test results below do not establish coverage of this defect.
+The clean-install baseline fix was implemented in diag.18 and has regression coverage plus Creator 5 Pro hardware verification. The additional edge cases listed above remain useful future test coverage; they are not evidence that the original clean-install defect remains open.
 
 ### Spoolman connection test discrepancy (P1)
 
@@ -447,7 +447,7 @@ Run the existing Python regression suite:
 python -m unittest discover -s tests -v
 ```
 
-The original diag.17 source distribution contains the following Python test files:
+The original diag.17 source distribution contained the following Python test files:
 
 ```text
 test_diag5.py
@@ -464,9 +464,9 @@ The suite includes tests for selected tracking, maintenance and input-handling f
 
 Some tests load individual modules or extract functions from the main implementation without requiring a running Orca Slicer instance.
 
-### Verified diag.17 Test Result
+### Historical diag.17 Test Result
 
-The original diag.17 source distribution was tested on December 2, 2026.
+The original diag.17 source distribution was tested on December 2, 2026; this result is historical and is not the diag.20 CI result.
 
 Result:
 
@@ -583,27 +583,16 @@ Syntax validation does not replace testing inside Orca Slicer.
 
 FFZ Sync uses separate human-readable and Python-compatible version identifiers.
 
-For diag.17:
+For diag.20:
 
 | Location | Version |
 |---|---|
-| FFZ Sync control panel | 1.5.0-beta.20-diag.17 |
-| Plugin metadata | 1.5.0-beta.20-diag.17 |
-| Python package metadata | 1.5.0b20.dev17 |
-| Release tag | v1.5.0-beta.20-diag.17 |
+| FFZ Sync control panel | 1.5.0-beta.20-diag.20 |
+| Plugin metadata (`FFZSync/config.json`) | 1.5.0-beta.20-diag.20 |
+| Python package metadata | 1.5.0b20.dev20 |
+| Release tag | v1.5.0-beta.20-diag.20 |
 
-The Python package version must comply with PEP 440.
-
-For a hypothetical diag.18 release:
-
-| Location | Version |
-|---|---|
-| FFZ Sync control panel | 1.5.0-beta.20-diag.18 |
-| Plugin metadata | 1.5.0-beta.20-diag.18 |
-| Python package metadata | 1.5.0b20.dev18 |
-| Release tag | v1.5.0-beta.20-diag.18 |
-
-This is a versioning example only. Diag.18 was not implemented by the original author.
+The Python package version must comply with PEP 440. Previous diag.17–diag.19 identifiers in this guide describe historical builds and must not be used for diag.20 packaging.
 
 When preparing a new release, search the complete source tree for previous version identifiers and update all applicable references.
 
@@ -625,10 +614,10 @@ python -m pip wheel . --no-deps --wheel-dir dist
 
 The resulting WHL file should be placed in the `dist` directory.
 
-For the original diag.17 version, the expected filename is:
+For diag.20, the expected filename is:
 
 ```text
-ffzsync-1.5.0b20.dev17-py3-none-any.whl
+ffzsync-1.5.0b20.dev20-py3-none-any.whl
 ```
 
 The actual filename is generated from Python package metadata.
@@ -642,7 +631,7 @@ A WHL file is a ZIP-format archive.
 Inspect its contents using:
 
 ```bash
-python -m zipfile -l dist/ffzsync-1.5.0b20.dev17-py3-none-any.whl
+python -m zipfile -l dist/ffzsync-1.5.0b20.dev20-py3-none-any.whl
 ```
 
 Verify that the archive includes the required runtime files:
@@ -676,7 +665,7 @@ A complete FFZ Sync release should provide both:
 The original experimental source archive naming convention is:
 
 ```text
-FFZ_Sync_1.5.0-beta.20-diag.17_Experimental_Source.zip
+FFZ_Sync_1.5.0-beta.20-diag.20_Experimental_Source.zip
 ```
 
 The complete source archive should include:
@@ -777,7 +766,7 @@ Recommended test scenarios include:
 
 ### December 2, 2026 — Creator 5 Pro clean-install validation
 
-The diag.17 hardware session confirmed local WHL installation and activation, initial network permission approval, component setup without Spoolman, subsequent Spoolman URL verification, manual synchronization, Auto Apply after a spool change, and Spool Quick Edit updating the remaining weight in Spoolman. Physical nozzle assignment and independent nozzle tip cleaning service registration were also exercised. Two four-tool prints confirmed usage registration after the history checkpoint workaround described in section 9; the second required no manual intervention. The false Spoolman Test Connection failure, initial gear baseline defect and insufficient fan history remain unresolved. These results do not validate other printer models or every interrupted-print recovery scenario.
+The December 2 diag.17 hardware session confirmed local WHL installation and activation, initial network permission approval, component setup without Spoolman, subsequent Spoolman URL verification, manual synchronization, Auto Apply after a spool change, and Spool Quick Edit updating the remaining weight in Spoolman. Physical nozzle assignment and independent nozzle tip cleaning service registration were also exercised. Two four-tool prints confirmed usage registration after the manual history checkpoint recovery used during diag.17 investigation; the second required no manual intervention. The clean-install history baseline fix was subsequently implemented in diag.18 and verified separately. Diag.20 resolver hardware tests are documented in the project handover and release validation records. The false Spoolman Test Connection failure, initial gear baseline defect and insufficient fan history remain unresolved. These results do not validate other printer models or every interrupted-print recovery scenario.
 
 Clearly distinguish actual hardware testing from automated or simulated testing.
 
@@ -812,13 +801,9 @@ Do not describe a release as stable solely because automated regression tests pa
 
 ## 22. Future Development
 
-The final version built by the original author was:
+The current experimental development build is **1.5.0-beta.20-diag.20** (Python package `1.5.0b20.dev20`). The first-install history baseline fix was implemented in diag.18 and verified on the Creator 5 Pro. The remaining maintenance improvements originally planned for diag.18 are deferred and documented in [Known Issues](../KNOWN_ISSUES.md).
 
-**1.5.0-beta.20-diag.17**
-
-The planned diag.18 improvements were not completed.
-
-Future developers should first address the P0 history checkpoint initialization defect, then review the documented maintenance baseline issues, printer lifetime limitations, Spoolman connection test discrepancy and additional hardware compatibility requirements. See the [Development Roadmap](ROADMAP.md) for suggested priorities.
+Future work can address the maintenance baselines, printer lifetime limitations, Spoolman Test Connection discrepancy and additional hardware compatibility. The project is maintained on a low-activity basis as time permits; see the [Development Roadmap](ROADMAP.md) for suggested priorities.
 
 See [KNOWN_ISSUES.md](../KNOWN_ISSUES.md) for details.
 
