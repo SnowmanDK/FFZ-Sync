@@ -1941,7 +1941,7 @@ def resolve_filament_fallback(bundle, vendor, material, nozzle_diameter):
                 is_system = None
         if is_system is not None and bool(is_system):
             return "system"
-        source_match = re.search(r"\\s+@(User|System|Orca)$", name, re.I)
+        source_match = re.search(r"\s+@(User|System|Orca)$", name, re.I)
         return source_match.group(1).casefold() if source_match else ""
 
     branded = []
