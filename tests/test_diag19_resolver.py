@@ -10,11 +10,18 @@ SOURCE = Path(__file__).resolve().parents[1] / "FFZSync" / "__init__.py"
 NAMES = {
     "_match_key", "_preset_name_parts", "_coerce_nozzle_diameters",
     "_parse_decimal_input", "_registry_nozzle_diameters", "resolve_existing_preset",
+    "vendor_material_preset", "map_material_to_orca_preset",
 }
 TREE = ast.parse(SOURCE.read_text(encoding="utf-8"))
 FUNCTIONS = [node for node in TREE.body
              if isinstance(node, ast.FunctionDef) and node.name in NAMES]
-NS = {"math": math, "re": re}
+EVENTS = []
+BUNDLE = None
+NS = {
+    "math": math, "re": re, "DEFAULT_FILAMENT_MAPPING": {},
+    "debug_event": lambda *args, **kwargs: EVENTS.append((args, kwargs)),
+    "orca": SimpleNamespace(host=SimpleNamespace(preset_bundle=lambda: BUNDLE)),
+}
 exec(compile(ast.Module(body=FUNCTIONS, type_ignores=[]), str(SOURCE), "exec"), NS)
 
 
@@ -131,6 +138,53 @@ class NozzleAwareResolverTests(unittest.TestCase):
             NS["_registry_nozzle_diameters"](
                 {"nozzles": [], "assignments": {}}, [0.4, 0.25, 0.6]
             )
+
+    def test_branded_profile_precedes_generic_and_custom_alias(self):
+        global BUNDLE
+        names = [
+            "Flashforge PLA-HS (0.6) @System",
+            "Generic PLA-HS (0.6) @System",
+        ]
+        BUNDLE = bundle(names)
+        EVENTS.clear()
+        result = NS["map_material_to_orca_preset"](
+            "Flashforge", "PLA-HS", "PLA-HS",
+            {"PLA-HS": "Generic PLA-HS (0.6) @System"}, 0.6
+        )
+        self.assertEqual(result, "Flashforge PLA-HS (0.6) @System")
+        self.assertEqual(EVENTS, [])
+
+    def test_generic_fallback_is_logged_when_branded_nozzle_match_is_absent(self):
+        global BUNDLE
+        names = [
+            "Flashforge PLA-HS (0.25) @System",
+            "Generic PLA-HS (0.6) @System",
+        ]
+        BUNDLE = bundle(names)
+        EVENTS.clear()
+        result = NS["map_material_to_orca_preset"](
+            "Flashforge", "PLA-HS", "PLA-HS", {}, 0.6
+        )
+        self.assertEqual(result, "Generic PLA-HS (0.6) @System")
+        self.assertEqual(EVENTS[0][0][1], "vendor_filament_preset_unavailable")
+        self.assertIn("0.6 mm nozzle", EVENTS[0][1]["reason"])
+        self.assertEqual(EVENTS[0][1]["fallback"], "generic_material_preset")
+
+    def test_ambiguous_branded_match_blocks_generic_fallback(self):
+        global BUNDLE
+        names = [
+            "Flashforge PLA-HS (0.6) @User",
+            "Flashforge PLA-HS (0.60 mm) @User",
+            "Generic PLA-HS (0.6) @System",
+        ]
+        BUNDLE = bundle(names)
+        EVENTS.clear()
+        result = NS["map_material_to_orca_preset"](
+            "Flashforge", "PLA-HS", "PLA-HS", {}, 0.6
+        )
+        self.assertIsNone(result)
+        self.assertEqual(EVENTS[0][0][1], "vendor_filament_preset_resolution_blocked")
+        self.assertEqual(EVENTS[0][1]["action"], "keep_current_selection")
 
 
 if __name__ == "__main__":
