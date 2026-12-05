@@ -20,6 +20,8 @@ BUNDLE = None
 NS = {
     "math": math, "re": re, "DEFAULT_FILAMENT_MAPPING": {},
     "debug_event": lambda *args, **kwargs: EVENTS.append((args, kwargs)),
+    "active_printer_identity": lambda: "test-printer",
+    "_vendor_preset_log_state": {},
     "orca": SimpleNamespace(host=SimpleNamespace(preset_bundle=lambda: BUNDLE)),
 }
 exec(compile(ast.Module(body=FUNCTIONS, type_ignores=[]), str(SOURCE), "exec"), NS)
@@ -33,6 +35,10 @@ def bundle(names):
 
 
 class NozzleAwareResolverTests(unittest.TestCase):
+    def setUp(self):
+        EVENTS.clear()
+        NS["_vendor_preset_log_state"].clear()
+
     def resolve(self, names, desired="Generic PLA", diameter=0.4):
         return NS["resolve_existing_preset"](bundle(names), desired, diameter)
 
@@ -189,6 +195,33 @@ class NozzleAwareResolverTests(unittest.TestCase):
         self.assertIsNone(result)
         self.assertEqual(EVENTS[0][0][1], "vendor_filament_preset_resolution_blocked")
         self.assertEqual(EVENTS[0][1]["action"], "keep_current_selection")
+
+    def test_repeated_vendor_unavailable_warning_is_logged_once(self):
+        global BUNDLE
+        BUNDLE = bundle(["Flashforge PLA-HS (0.25) @System"])
+        for _ in range(6):
+            result = NS["map_material_to_orca_preset"](
+                "Flashforge", "PLA-HS", "PLA-HS", {}, 0.6
+            )
+            self.assertEqual(result, "Generic PLA-HS")
+        vendor_warnings = [
+            event for event in EVENTS
+            if event[0][1] == "vendor_filament_preset_unavailable"
+        ]
+        self.assertEqual(len(vendor_warnings), 1)
+
+    def test_vendor_warning_state_clears_after_successful_resolution(self):
+        global BUNDLE
+        BUNDLE = bundle(["Flashforge PLA-HS (0.25) @System"])
+        NS["map_material_to_orca_preset"]("Flashforge", "PLA-HS", "PLA-HS", {}, 0.6)
+        self.assertEqual(len(EVENTS), 1)
+        BUNDLE = bundle(["Flashforge PLA-HS (0.6) @System"])
+        result = NS["map_material_to_orca_preset"](
+            "Flashforge", "PLA-HS", "PLA-HS", {}, 0.6
+        )
+        self.assertEqual(result, "Flashforge PLA-HS (0.6) @System")
+        self.assertEqual(len(EVENTS), 1)
+        self.assertEqual(NS["_vendor_preset_log_state"], {})
 
 
 if __name__ == "__main__":
