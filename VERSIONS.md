@@ -1,4 +1,25 @@
-## 1.5.0-beta.20-diag.19 (Experimental)\n\n- Resolve filament presets using the active Orca printer's per-channel nozzle diameter.\n- Preserve the established resolver hierarchy: exact spelling first (User before System/Orca), then hyphen/space-normalized spelling (User before System/Orca). Within each tier, prefer a matching explicit nozzle diameter over a profile without a diameter.\n- Retain actual Orca API preset names and never select a profile declaring a different nozzle diameter; use same-material generic fallback only after branded matching fails.\n- Never select a profile declaring a different nozzle diameter; keep the current selection when no unambiguous match exists.\n- Keep material identities separate, including PLA, PLA+, PLA-HS and PLA-Lite; unknown materials never fall back to Generic PLA.\n- No printer/nozzle history, maintenance UI, Feed Motor Gear, Spoolman or other UI changes.\n\n## 1.5.0-beta.20-diag.18 (Experimental)
+# FFZ Sync — Version History
+
+## 1.5.0-beta.20-diag.20 (Experimental)
+
+- Resolve Orca preset source using preset metadata when preset names omit the `@User`, `@System` or `@Orca` suffix.
+- Preserve exact and normalized manufacturer-specific matching priority.
+- Add nearest-nozzle-diameter fallback across branded User presets when an exact diameter is unavailable; log the fallback clearly.
+- Restrict generic fallback to appropriate System/Orca presets and avoid selecting mismatched generic nozzle diameters.
+- Add Nylon-to-PA fallback, preferring Generic Nylon when available and using Generic PA only when no Nylon preset exists.
+- Preserve material identity boundaries; unknown materials do not silently fall back to PLA.
+- Add regression coverage for source-less preset names and Nylon/PA fallback.
+- Verified on Creator 5 Pro: startup profile preservation, nearest branded nozzle fallback, exact nozzle profile restoration, Generic PETG System selection and Nylon-to-Generic PA fallback.
+
+## 1.5.0-beta.20-diag.19 (Experimental)
+
+- Resolve filament presets using the active Orca printer's per-channel nozzle diameter.
+- Preserve the established resolver hierarchy: exact spelling first (User before System/Orca), then hyphen/space-normalized spelling (User before System/Orca). Within each tier, prefer a matching explicit nozzle diameter over a profile without a diameter.
+- Retain actual Orca API preset names and never select a profile declaring a different nozzle diameter; use same-material generic fallback only after branded matching fails.
+- Keep material identities separate, including PLA, PLA+, PLA-HS and PLA-Lite; unknown materials never fall back to Generic PLA.
+- No printer/nozzle history, maintenance UI, Feed Motor Gear, Spoolman or other UI changes.
+
+## 1.5.0-beta.20-diag.18 (Experimental)
 
 - Initialize the nozzle history checkpoint from terminal jobs ending strictly before the first recorded assignment for the printer. Preserve existing checkpoints and credited usage; do not skip overlapping or potentially eligible jobs.
 - Add first-install baseline regression coverage. Real-printer validation pending.
