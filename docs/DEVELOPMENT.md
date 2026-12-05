@@ -184,7 +184,7 @@ Plugin metadata is present in two locations:
 
 Keep both metadata files consistent.
 
-The diag.17 metadata contains:
+The historical diag.17 metadata contained:
 
 ```json
 {
@@ -211,7 +211,7 @@ Important values include:
 
 Defines additional files included in the source distribution.
 
-The original diag.17 manifest explicitly includes:
+The historical diag.17 manifest explicitly included:
 
 ```text
 include FFZSync/config.json
@@ -323,9 +323,9 @@ The reported G-code file position is not guaranteed to represent physically exec
 
 Changes to checkpoint handling must preserve protection against duplicate usage registration and accidental deletion of active or pending records.
 
-### History checkpoint initialization defect (P0)
+### History checkpoint initialization defect (historical diag.17 issue)
 
-**Status:** Reproduced on diag.17; unresolved in the source code. A manual recovery was verified on December 2, 2026.
+**Status:** Fixed for clean installations in diag.18; verified on Creator 5 Pro. This section preserves the original diagnosis and manual recovery notes for historical context.
 
 The relevant implementation is `update_nozzle_usage_from_history(printer_ip)` in `FFZSync/__init__.py` (approximately lines 749–863 in the original diag.17 source). The helpers `_history_checkpoint` and `_checkpoint_after` are near lines 353–374.
 
@@ -368,7 +368,7 @@ The first recovery was confirmed in the nozzle and extruder registries. The seco
 - Test clean installation with old history, a first valid multi-tool print, repeated scans, restart, equal end timestamps, missing G-code, incomplete assignments, assignment changes during printing, interrupted jobs, history-window gaps and failed registry writes.
 - Verify that historical baseline hours, nozzle and extruder lifetime, and independent maintenance records are preserved; confirm that live estimates are not credited twice.
 
-This is proposed work, not an implemented fix. The existing automated test results below do not establish coverage of this defect.
+The clean-install baseline fix was implemented in diag.18 and has regression coverage plus Creator 5 Pro hardware verification. The additional edge cases listed above remain useful future test coverage; they are not evidence that the original clean-install defect remains open.
 
 ### Spoolman connection test discrepancy (P1)
 
@@ -447,7 +447,7 @@ Run the existing Python regression suite:
 python -m unittest discover -s tests -v
 ```
 
-The original diag.17 source distribution contains the following Python test files:
+The original diag.17 source distribution contained the following Python test files:
 
 ```text
 test_diag5.py
@@ -464,9 +464,9 @@ The suite includes tests for selected tracking, maintenance and input-handling f
 
 Some tests load individual modules or extract functions from the main implementation without requiring a running Orca Slicer instance.
 
-### Verified diag.17 Test Result
+### Historical diag.17 Test Result
 
-The original diag.17 source distribution was tested on December 2, 2026.
+The original diag.17 source distribution was tested on December 2, 2026; this result is historical and is not the diag.20 CI result.
 
 Result:
 
@@ -766,7 +766,7 @@ Recommended test scenarios include:
 
 ### December 2, 2026 — Creator 5 Pro clean-install validation
 
-The diag.17 hardware session confirmed local WHL installation and activation, initial network permission approval, component setup without Spoolman, subsequent Spoolman URL verification, manual synchronization, Auto Apply after a spool change, and Spool Quick Edit updating the remaining weight in Spoolman. Physical nozzle assignment and independent nozzle tip cleaning service registration were also exercised. Two four-tool prints confirmed usage registration after the history checkpoint workaround described in section 9; the second required no manual intervention. The false Spoolman Test Connection failure, initial gear baseline defect and insufficient fan history remain unresolved. These results do not validate other printer models or every interrupted-print recovery scenario.
+The December 2 diag.17 hardware session confirmed local WHL installation and activation, initial network permission approval, component setup without Spoolman, subsequent Spoolman URL verification, manual synchronization, Auto Apply after a spool change, and Spool Quick Edit updating the remaining weight in Spoolman. Subsequent diag.18–diag.20 tests are documented in the project handover and release validation records. Physical nozzle assignment and independent nozzle tip cleaning service registration were also exercised. Two four-tool prints confirmed usage registration after the history checkpoint workaround described in section 9; the second required no manual intervention. The false Spoolman Test Connection failure, initial gear baseline defect and insufficient fan history remain unresolved. These results do not validate other printer models or every interrupted-print recovery scenario.
 
 Clearly distinguish actual hardware testing from automated or simulated testing.
 
