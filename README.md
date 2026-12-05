@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="GPLv3 license"></a>
-  <img src="https://img.shields.io/badge/version-1.5.0--beta.20--diag.17-orange" alt="Version 1.5.0-beta.20-diag.17">
+  <img src="https://img.shields.io/badge/version-1.5.0--beta.20--diag.20-orange" alt="Version 1.5.0-beta.20-diag.20">
   <img src="https://img.shields.io/badge/status-experimental-orange" alt="Experimental status">
 </p>
 
@@ -29,7 +29,7 @@ FFZ Sync is designed to simplify daily printer operation while providing useful 
 
 Additional screenshots: [Light theme](docs/images/main-panel-light.png) · [Settings](docs/images/settings.png) · [Nozzle Manager](docs/images/nozzle-manager.png) · [Extruder Manager](docs/images/extruder-manager.png) · [Diagnostics & Logs](docs/images/diagnostics.png).
 
-The Extruder Manager screenshot illustrates the known maintenance baseline and automatic fan interval limitations in diag.17.
+The Extruder Manager screenshot is from an earlier diag.17 build and illustrates maintenance limitations that remain documented in Known Issues.
 
 ## Features
 
@@ -152,7 +152,7 @@ Orca Slicer may request permission to access the printer or Spoolman server. The
 
 FFZ Sync does not bypass Orca Slicer's permission system.
 
-If permission verification is unsuccessful, use the available verification controls or reactivate the plugin if required by Orca Slicer. In diag.17, **Test Connection** may incorrectly report that network approval or reactivation is required even after successful URL verification and normal Spoolman communication. See [Known Issues](KNOWN_ISSUES.md).
+If permission verification is unsuccessful, use the available verification controls or reactivate the plugin if required by Orca Slicer. A false **Test Connection** permission error was observed in diag.17 despite successful URL verification and Spoolman communication. The issue remains listed for investigation; verify actual spool retrieval rather than relying on this test alone. See [Known Issues](KNOWN_ISSUES.md).
 
 Auto Apply is disabled by default. Enabling it establishes a baseline for subsequent filament identity changes; use **Sync All Channels** to synchronize existing selections.
 
@@ -244,7 +244,7 @@ In the initial extruder setup, pressing Enter saves the entered value immediatel
 This release is experimental and has several known limitations.
 
 - Automatic fan maintenance intervals require at least 90 days of Moonraker history; manual intervals can be used when automatic calculation is unavailable.
-- On a fresh installation with existing print history, an older job without valid assignment coverage can block subsequent permanent nozzle and extruder usage registration. Live estimates may still work. A manual history checkpoint workaround was successfully tested; see [Known Issues](KNOWN_ISSUES.md) before attempting it.
+- The first-install history checkpoint issue found in diag.17 was fixed in diag.18 and verified on a clean Creator 5 Pro installation. Existing installations with previously blocked or manually edited checkpoints may still need individual investigation; see [Known Issues](KNOWN_ISSUES.md).
 - Spoolman Test Connection may report a false network permission error even when URL verification, filament retrieval and synchronization work.
 - A configurable printer commissioning date has not yet been implemented.
 - Initial Feed Motor Gear maintenance calculations may not correctly reflect extruder operating hours accumulated before FFZ Sync was installed.
@@ -255,7 +255,7 @@ This release is experimental and has several known limitations.
 - Printer models other than the Creator 5 Pro require additional hardware testing.
 - Experimental eight-channel configurations require further validation.
 
-The planned diag.18 improvements were not implemented.
+The first-install history baseline fix was implemented in diag.18. Other maintenance improvements originally planned for diag.18 remain outstanding; see [Known Issues](KNOWN_ISSUES.md) and the [Development Roadmap](docs/ROADMAP.md).
 
 ### Validation on the Creator 5 Pro
 
@@ -288,7 +288,7 @@ Always remove passwords, API keys, private network information and other sensiti
 | [Installation Guide](docs/INSTALLATION.md) | Installation and initial configuration |
 | [User Guide](docs/USER_GUIDE.md) | Daily operation, synchronization, component management and troubleshooting |
 | [Development Guide](docs/DEVELOPMENT.md) | Source structure, regression tests and package building |
-| [Development Roadmap](docs/ROADMAP.md) | Unfinished diag.18 work and possible future improvements |
+| [Development Roadmap](docs/ROADMAP.md) | Remaining maintenance work, compatibility testing and possible future improvements |
 | [Known Issues](KNOWN_ISSUES.md) | Current limitations and known defects |
 | [Contributing](CONTRIBUTING.md) | Community contribution guidelines |
 | [Version History](VERSIONS.md) | Development history and version changes |
@@ -306,9 +306,9 @@ Community contributions, pull requests and independent forks are welcome under t
 
 **Experimental public beta**
 
-Current version: **1.5.0-beta.20-diag.17**
+Current version: **1.5.0-beta.20-diag.20**
 
-Active development by the original author has been discontinued.
+Development by the original author continues on a low-activity basis as time permits. There is no fixed release schedule, and response times or future support cannot be guaranteed.
 
 The project is being made publicly available so that the community can benefit from the existing functionality and potentially continue its development.
 
