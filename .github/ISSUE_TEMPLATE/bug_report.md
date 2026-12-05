@@ -55,4 +55,4 @@ Add any other relevant information here.
 
 ---
 
-FFZ Sync is experimental software. Active development by the original author is currently paused. Bug fixes and technical support are not guaranteed.
+FFZ Sync is experimental software. Development by the original author continues on a low-activity basis as time permits. There is no fixed release schedule; bug fixes and technical support are not guaranteed.
