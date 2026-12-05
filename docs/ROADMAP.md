@@ -1,20 +1,20 @@
 # FFZ Sync — Development Roadmap
 
-**Current version: 1.5.0-beta.20-diag.17**
+**Current version: 1.5.0-beta.20-diag.20**
 
 Originally created and developed by **SnowmanDK**.
 
 ## 1. Project Status
 
-Active development by the original author has been discontinued.
+Development by the original author continues on a low-activity basis as time permits. There is no fixed release schedule, and response times or future support cannot be guaranteed.
 
 FFZ Sync is being released as an open-source project under the GNU General Public License v3.0, allowing the community to maintain, improve and continue its development.
 
-The final version built by the original author was:
+The current experimental development build is:
 
-**v1.5.0-beta.20-diag.17**
+**v1.5.0-beta.20-diag.20**
 
-The planned diag.18 release was not completed.
+Diag.18 and diag.19 were intermediate development builds. The first-install history baseline fix was implemented in diag.18; remaining maintenance work is deferred.
 
 This roadmap documents unfinished development tasks, known technical limitations and possible future improvements.
 
@@ -25,7 +25,7 @@ It is not a commitment to future releases, implementation dates or continued dev
 | Priority | Description |
 |---|---|
 | P0 | Data integrity and prevention of incorrect usage registration |
-| P1 | Known functional defects and unfinished diag.18 improvements |
+| P1 | Known functional defects and deferred maintenance improvements |
 | P2 | Hardware compatibility and reliability |
 | P3 | User experience and additional functionality |
 | P4 | Long-term improvements and stable release preparation |
@@ -55,7 +55,7 @@ Incorrectly resetting or duplicating these values can significantly reduce the u
 
 ### Safe History Checkpoint Initialization
 
-**Status:** Confirmed defect in diag.17 — P0
+**Status:** Fixed in diag.18 — verified on Creator 5 Pro
 
 A historical job predating physical nozzle assignment can block chronological history processing indefinitely. The scanner stops when reliable assignment coverage or a valid G-code estimate is unavailable. Consequently, newer completed jobs may never be credited to either nozzle or extruder lifetime, even when live estimates are displayed correctly.
 
@@ -75,9 +75,9 @@ See [Known Issues](../KNOWN_ISSUES.md) for the manual workaround and its precaut
 - [ ] Test fresh installations with existing history, missing G-code, assignment changes, restart recovery, multiple tools and duplicate prevention.
 - [ ] Verify that manually entered historical lifetime is not credited again.
 
-## 4. P1 — Unfinished diag.18 Development
+## 4. P1 — Deferred Maintenance Improvements
 
-The following improvements were planned for diag.18 but were not implemented.
+The following improvements remain open and are not included in diag.20.
 
 ### 4.1 Printer Commissioning Date
 
@@ -187,7 +187,7 @@ Historical printer lifetime must remain separate from individual nozzle and extr
 
 The Feed Motor Gear maintenance interval is based on 3,000 operating hours.
 
-In diag.17, previously accumulated extruder lifetime may not be correctly reflected in the initial Feed Motor Gear maintenance calculation.
+Previously accumulated extruder lifetime may not be correctly reflected in the initial Feed Motor Gear maintenance calculation.
 
 #### Expected Behavior
 
@@ -266,7 +266,7 @@ Clean-install testing confirmed that entering `274,95` hours distributed 68.7375
 
 ### 4.7 Spoolman Test Connection False Failure
 
-**Status:** Confirmed defect in diag.17; root cause not established
+**Status:** Known issue observed during diag.17 validation; root cause not established
 
 After Save URL, network permission approval and Verify URL, spool retrieval and filament synchronization worked correctly. Test Connection nevertheless reported that plugin reactivation and network approval were required. Restarting Orca Slicer did not resolve the false failure.
 
@@ -481,7 +481,7 @@ A stable release should only be considered after the major known functional issu
 
 Suggested release criteria:
 
-- [ ] Resolve the P0 history checkpoint initialization defect.
+- [x] Resolve the first-install history checkpoint initialization defect (diag.18; Creator 5 Pro verified).
 - [ ] Resolve the Spoolman Test Connection false failure.
 - [ ] Resolve the unfinished diag.18 maintenance issues.
 - [ ] Verify historical lifetime calculations.
@@ -504,7 +504,7 @@ Passing automated regression tests alone is not sufficient justification for dec
 
 The recommended sequence for continuing development is:
 
-1. Establish a reproducible diag.17 baseline.
+1. Preserve the verified diag.20 baseline and regression suite.
 2. Run the existing regression tests.
 3. Review persistent data structures.
 4. Resolve safe history checkpoint initialization and verify data integrity.
@@ -524,21 +524,15 @@ Future contributors may choose a different implementation sequence where technic
 
 ## 15. Versioning
 
-The final version built by the original author is:
+Current development version:
 
-`1.5.0-beta.20-diag.17`
-
-Python package version:
-
-`1.5.0b20.dev17`
-
-A future contributor completing the planned diag.18 work could use:
-
-`1.5.0-beta.20-diag.18`
+`1.5.0-beta.20-diag.20`
 
 Python package version:
 
-`1.5.0b20.dev18`
+`1.5.0b20.dev20`
+
+Use a new unique diagnostic build identifier for subsequent experimental builds. Never overwrite an existing package using the same version identifier.
 
 These are suggested continuation identifiers, not existing releases.
 
