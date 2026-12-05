@@ -65,14 +65,14 @@ See [Known Issues](../KNOWN_ISSUES.md) for the manual workaround and its precaut
 
 #### Requirements
 
-- [ ] Establish a per-printer history baseline safely on first-time tracking initialization.
-- [ ] Distinguish pre-tracking jobs from eligible but temporarily uncreditable jobs.
+- [x] Establish a per-printer history baseline safely on first-time tracking initialization (implemented in diag.18; Creator 5 Pro verified).
+- [x] Distinguish pre-tracking jobs from eligible but temporarily uncreditable jobs for clean first-install baseline initialization (diag.18).
 - [ ] Do not attribute historical usage to newly assigned physical nozzles without valid assignment coverage.
 - [ ] Do not silently advance past eligible uncredited jobs; retain a recoverable record of unresolved jobs.
 - [ ] Preserve existing checkpoints, usage records, component lifetimes and service baselines during upgrades.
 - [ ] Ensure nozzle and extruder registration remains consistent and recoverable after interrupted writes.
 - [ ] Suppress repeated identical warnings while retaining actionable diagnostics and appropriate retries.
-- [ ] Test fresh installations with existing history, missing G-code, assignment changes, restart recovery, multiple tools and duplicate prevention.
+- [x] Test clean first-install baseline with existing history, subsequent jobs, restart recovery, multiple tools and duplicate prevention on Creator 5 Pro. Additional edge cases and other printer models remain open.
 - [ ] Verify that manually entered historical lifetime is not credited again.
 
 ## 4. P1 — Deferred Maintenance Improvements
