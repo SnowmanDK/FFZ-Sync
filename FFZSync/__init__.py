@@ -1914,13 +1914,13 @@ def resolve_filament_fallback(bundle, vendor, material, nozzle_diameter):
             target = None
 
     def normalized(value):
-        return re.sub(r"[-\\s]+", "", _match_key(value))
+        return re.sub(r"[-\s]+", "", _match_key(value))
 
     names = list(dict.fromkeys(map(str, bundle.filaments.preset_names())))
     branded = []
     for name in names:
         base, diameter, _, _ = _preset_name_parts(name)
-        source_match = re.search(r"\\s+@(User|System|Orca)$", name, re.I)
+        source_match = re.search(r"\s+@(User|System|Orca)$", name, re.I)
         source = source_match.group(1).casefold() if source_match else ""
         if source != "user":
             continue
@@ -1964,7 +1964,7 @@ def resolve_filament_fallback(bundle, vendor, material, nozzle_diameter):
         candidates = []
         for name in names:
             base, diameter, _, _ = _preset_name_parts(name)
-            source_match = re.search(r"\\s+@(User|System|Orca)$", name, re.I)
+            source_match = re.search(r"\s+@(User|System|Orca)$", name, re.I)
             source = source_match.group(1).casefold() if source_match else ""
             if source not in ("system", "orca") or _match_key(base) != _match_key(generic_base):
                 continue
