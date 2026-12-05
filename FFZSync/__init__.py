@@ -1888,7 +1888,7 @@ def resolve_existing_preset(bundle, desired, nozzle_diameter=None):
             target_diameter = None
 
     def normalized(name):
-        return re.sub(r"[-\\s]+", "", _match_key(name))
+        return re.sub(r"[-\s]+", "", _match_key(name))
 
     ranked = {}
     for name in dict.fromkeys(map(str, bundle.filaments.preset_names())):
