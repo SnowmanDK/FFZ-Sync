@@ -75,7 +75,7 @@ Enter the server base URL in Settings, click **Save URL**, approve the recognize
 
 ![Verified Spoolman setup](images/spoolman-setup-complete.png)
 
-A false **Test Connection** permission error was observed in diag.17 despite successful verification and spool retrieval. The issue remains under investigation. In that case, verify actual spool retrieval and synchronization; see [Known Issues](../KNOWN_ISSUES.md).\n\n<!-- legacy wording: In diag.17, **Test Connection** can incorrectly report that reactivation and network approval are required even after successful verification and actual spool retrieval. Restarting Orca did not resolve this in testing. Use actual spool retrieval and synchronization results to assess connectivity; see [Known Issues](../KNOWN_ISSUES.md).
+A false **Test Connection** permission error was observed in diag.17 despite successful verification and spool retrieval. The issue remains under investigation. In that case, verify actual spool retrieval and synchronization; see [Known Issues](../KNOWN_ISSUES.md).
 
 ### Remaining Filament
 
