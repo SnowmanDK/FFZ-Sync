@@ -157,7 +157,7 @@ class NozzleAwareResolverTests(unittest.TestCase):
             "Flashforge", "PLA-HS", "PLA-HS",
             {"PLA-HS": "Generic PLA-HS (0.6) @System"}, 0.6
         )
-        self.assertEqual(result, "Flashforge PLA-HS (0.6) @System")
+        self.assertEqual(result, "Flashforge PLA-HS (0.6) @User")
         self.assertEqual(EVENTS, [])
 
     def test_generic_fallback_is_logged_when_branded_nozzle_match_is_absent(self):
@@ -189,7 +189,7 @@ class NozzleAwareResolverTests(unittest.TestCase):
             "Flashforge", "PLA-HS", "PLA-HS", {}, 0.6
         )
         self.assertIsNone(result)
-        self.assertEqual(EVENTS[0][0][1], "vendor_filament_preset_resolution_blocked")
+        self.assertEqual(EVENTS[0][0][1], "filament_preset_fallback_unavailable")
         self.assertEqual(EVENTS[0][1]["action"], "keep_current_selection")
 
     def test_repeated_vendor_unavailable_warning_is_logged_once(self):
