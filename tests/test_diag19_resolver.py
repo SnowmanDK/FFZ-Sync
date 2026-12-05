@@ -37,7 +37,7 @@ def bundle(names, sources=None):
             return SimpleNamespace(is_user=lambda: True, is_system=False)
         if source in ("system", "orca"):
             return SimpleNamespace(is_user=lambda: False, is_system=True)
-        match = re.search(r"\\s+@(User|System|Orca)$", name, re.I)
+        match = re.search(r"\s+@(User|System|Orca)$", name, re.I)
         suffix = match.group(1).casefold() if match else ""
         return SimpleNamespace(
             is_user=lambda: suffix == "user",
