@@ -1736,12 +1736,12 @@ def _unique_existing_preset(bundle, desired):
 def _preset_name_parts(name):
     """Split an Orca preset into material name, optional nozzle size and source."""
     value = str(name or "").strip()
-    source_match = re.search(r"\\s+@(User|System|Orca)$", value, re.I)
+    source_match = re.search(r"\s+@(User|System|Orca)$", value, re.I)
     source = source_match.group(1).casefold() if source_match else ""
     if source_match:
         value = value[:source_match.start()].rstrip()
     diameter_match = re.search(
-        r"\\(\\s*(\\d+(?:[.,]\\d+)?)\\s*(?:mm)?\\s*\\)", value, re.I
+        r"\(\s*(\d+(?:[.,]\d+)?)\s*(?:mm)?\s*\)", value, re.I
     )
     diameter = None
     if diameter_match:
@@ -1773,7 +1773,7 @@ def _coerce_nozzle_diameters(value):
         number = float(value)
         return [number] if math.isfinite(number) and number > 0 else []
     if isinstance(value, str):
-        numbers = re.findall(r"(?<![\\w.])(?:\\d+(?:[.,]\\d+)?|[.,]\\d+)", value)
+        numbers = re.findall(r"(?<![\w.])(?:\d+(?:[.,]\d+)?|[.,]\d+)", value)
         result = []
         for item in numbers:
             try:
