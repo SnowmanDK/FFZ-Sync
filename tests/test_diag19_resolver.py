@@ -27,10 +27,25 @@ NS = {
 exec(compile(ast.Module(body=FUNCTIONS, type_ignores=[]), str(SOURCE), "exec"), NS)
 
 
-def bundle(names):
+def bundle(names, sources=None):
+    sources = sources or {}
+    def find_preset(name):
+        if name not in names:
+            return None
+        source = sources.get(name)
+        if source == "user":
+            return SimpleNamespace(is_user=lambda: True, is_system=False)
+        if source in ("system", "orca"):
+            return SimpleNamespace(is_user=lambda: False, is_system=True)
+        match = re.search(r"\\s+@(User|System|Orca)$", name, re.I)
+        suffix = match.group(1).casefold() if match else ""
+        return SimpleNamespace(
+            is_user=lambda: suffix == "user",
+            is_system=suffix in ("system", "orca"),
+        )
     return SimpleNamespace(filaments=SimpleNamespace(
         preset_names=lambda: list(names),
-        find_preset=lambda name: name if name in names else None,
+        find_preset=find_preset,
     ))
 
 
@@ -218,6 +233,33 @@ class NozzleAwareResolverTests(unittest.TestCase):
         self.assertEqual(result, "Flashforge PLA-HS (0.6) @User")
         self.assertEqual(len(EVENTS), 1)
         self.assertEqual(NS["_vendor_preset_log_state"], {})
+
+    def test_diag20_recognizes_user_presets_without_source_suffix(self):
+        names = [
+            "Flashforge PLA-HS (0.40)",
+            "Flashforge PLA-HS (0.25)",
+            "Generic PLA @System",
+        ]
+        b = bundle(names, {
+            "Flashforge PLA-HS (0.40)": "user",
+            "Flashforge PLA-HS (0.25)": "user",
+        })
+        self.assertEqual(
+            NS["resolve_filament_fallback"](b, "Flashforge", "PLA-HS", 0.4),
+            ("Flashforge PLA-HS (0.40)", 1, "exact_user_nozzle_match"),
+        )
+        self.assertEqual(
+            NS["resolve_filament_fallback"](b, "Flashforge", "PLA-HS", 0.25),
+            ("Flashforge PLA-HS (0.25)", 1, "exact_user_nozzle_match"),
+        )
+
+    def test_diag20_suffixless_generic_system_uses_preset_metadata(self):
+        names = ["Generic PLA-HS"]
+        b = bundle(names, {"Generic PLA-HS": "system"})
+        self.assertEqual(
+            NS["resolve_filament_fallback"](b, "Flashforge", "PLA-HS", 0.6),
+            ("Generic PLA-HS", 5, "system_generic_material_fallback"),
+        )
 
     def test_diag20_exact_user_then_unannotated_then_nearest_user(self):
         global BUNDLE
