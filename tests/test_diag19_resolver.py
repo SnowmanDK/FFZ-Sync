@@ -370,7 +370,7 @@ class NozzleAwareResolverTests(unittest.TestCase):
             )
         warnings = [event for event in EVENTS if event[0][1] == "filament_preset_fallback"]
         self.assertEqual(len(warnings), 1)
-        self.assertEqual(warnings[0][1]["fallback_level"], 3)
+        self.assertEqual(warnings[0][1]["fallback_level"], 5)
         self.assertFalse(warnings[0][1]["exact_match"])
 
     def test_diag20_no_candidate_keeps_current_selection(self):
