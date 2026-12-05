@@ -25,7 +25,7 @@ FFZ Sync is designed to simplify daily printer operation while providing useful 
 
 ![FFZ Sync main control panel in dark theme](docs/images/main-panel-dark.png)
 
-*FFZ Sync v1.5.0-beta.20-diag.17 running on a Flashforge Creator 5 Pro configuration.*
+*FFZ Sync control panel screenshot from v1.5.0-beta.20-diag.17, running on a Flashforge Creator 5 Pro configuration.*
 
 Additional screenshots: [Light theme](docs/images/main-panel-light.png) · [Settings](docs/images/settings.png) · [Nozzle Manager](docs/images/nozzle-manager.png) · [Extruder Manager](docs/images/extruder-manager.png) · [Diagnostics & Logs](docs/images/diagnostics.png).
 
