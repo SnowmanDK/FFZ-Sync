@@ -61,4 +61,4 @@ FFZ Sync is released under the GNU General Public License v3.0.
 
 Originally developed by SnowmanDK.
 
-Active development by the original author is currently paused. Community contributions are welcome, but implementation of requested features is not guaranteed.
+Development by the original author continues on a low-activity basis as time permits. Community contributions are welcome, but implementation of requested features is not guaranteed.
