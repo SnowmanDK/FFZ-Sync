@@ -497,7 +497,7 @@ If **Verify URL** succeeds and actual spool information is retrieved, a failing 
 - Consider whether historical G-code or Moonraker records are missing.
 - Review the known limitations of G-code-based usage estimation.
 
-If repeated `nozzle_history_scan_blocked` warnings prevent new jobs from being recorded, consult the history initialization workaround in [Known Issues](../KNOWN_ISSUES.md). Do not reset component lifetimes or delete the registry to clear this warning.
+If repeated `nozzle_history_scan_blocked` warnings prevent new jobs from being recorded, preserve the FFZ Sync data directory and diagnostic logs and consult [Known Issues](../KNOWN_ISSUES.md). The diag.18 clean-install fix does not automatically repair inconsistent checkpoints on existing installations. Do not reset component lifetimes or delete the registry to clear this warning.
 
 ### Maintenance Information Appears Incorrect
 
