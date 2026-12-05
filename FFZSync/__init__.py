@@ -1908,10 +1908,10 @@ def resolve_existing_preset(bundle, desired, nozzle_diameter=None):
             diameter_rank = 1
         if bundle.filaments.find_preset(name) is None:
             continue
-        # Diag.19 priority: User + matching diameter, User without diameter,
-        # System/Orca + matching diameter, System/Orca without diameter.
-        # Exact material spelling wins over normalized spelling within a tier.
-        rank = (source_rank, diameter_rank, spelling_rank, user_suffix_rank)
+        # Preserve the established resolver hierarchy: exact spelling first,
+        # then User before System/Orca, then normalized spelling. Within each
+        # source/spelling tier, matching explicit diameter beats no diameter.
+        rank = (spelling_rank, source_rank, diameter_rank, user_suffix_rank)
         ranked.setdefault(rank, []).append(name)
 
     if ranked:
