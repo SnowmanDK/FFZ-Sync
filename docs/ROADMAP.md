@@ -282,7 +282,7 @@ The Creator 5 Pro was the primary development and hardware testing platform.
 ### Creator 5 Pro
 
 - [ ] Continue regression testing.
-- [ ] Verify maintenance calculations after implementing diag.18 improvements.
+- [ ] Verify maintenance calculations after any future maintenance improvements.
 - [ ] Verify long-term component tracking.
 - [ ] Verify existing data compatibility.
 
@@ -483,7 +483,7 @@ Suggested release criteria:
 
 - [x] Resolve the first-install history checkpoint initialization defect (diag.18; Creator 5 Pro verified).
 - [ ] Resolve the Spoolman Test Connection false failure.
-- [ ] Resolve the unfinished diag.18 maintenance issues.
+- [ ] Resolve or explicitly accept the remaining deferred maintenance limitations.
 - [ ] Verify historical lifetime calculations.
 - [ ] Verify independent service baselines.
 - [ ] Verify data integrity across upgrades.
