@@ -3,7 +3,7 @@ import math
 # [tool.orcaslicer.plugin]
 # name = "FFZ Sync"
 # description = "Automatic pairing of filament profiles based on AFC lane data with integrated config UI"
-# version = "1.5.0-beta.24-diag.24"
+# version = "1.5.0-beta.25-diag.25"
 # ///
 
 import orca
@@ -42,7 +42,7 @@ _live_estimate_cache = {}
 _progress_lock = threading.RLock()
 _nozzle_lock = threading.RLock()
 _extruders = ExtruderRegistry(USER_CONFIG_DIR)
-PLUGIN_VERSION = "1.5.0-beta.24-diag.24"
+PLUGIN_VERSION = "1.5.0-beta.25-diag.25"
 # Hosts captured when permissions are requested; saving a new host does not grant access.
 _declared_http_hosts = set()
 SETTINGS_SCHEMA_VERSION = 1
@@ -1154,7 +1154,7 @@ class _ApplyStatusHandler(BaseHTTPRequestHandler):
                 # Orca documents path/query/port URLs as exact-URL grants.
                 # This is a permission probe only, NOT a Spoolman health check.
                 probe = f"{parsed.scheme}://{parsed.hostname}"
-                req = urllib.request.Request(probe, headers={"User-Agent": "FFZSync/1.5.0-beta.24-diag.24"})
+                req = urllib.request.Request(probe, headers={"User-Agent": "FFZSync/1.5.0-beta.25-diag.25"})
                 outcome = "reachable"
                 try:
                     with urllib.request.urlopen(req, timeout=3) as response:
@@ -1199,7 +1199,7 @@ class _ApplyStatusHandler(BaseHTTPRequestHandler):
                     raise ValueError("Invalid printer host")
                 target = "http://" + parsed.hostname + ":7125/server/database/item?namespace=lane_data"
                 debug_event("INFO", "printer_access_probe_requested", host=parsed.hostname)
-                req = urllib.request.Request(target, headers={"User-Agent": "FFZ Sync/1.5.0-beta.24-diag.24"})
+                req = urllib.request.Request(target, headers={"User-Agent": "FFZ Sync/1.5.0-beta.25-diag.25"})
                 outcome = "reachable"
                 try:
                     with urllib.request.urlopen(req, timeout=3) as response:
