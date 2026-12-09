@@ -1,5 +1,9 @@
 # FFZ Sync — Version History
 
+## 1.5.0-beta.23-diag.23
+
+- Development version.
+
 ## 1.5.0-beta.22-diag.22
 
 - Work in progress: daily persisted 30-day maintenance activity calculation.
