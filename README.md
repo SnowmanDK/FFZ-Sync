@@ -243,7 +243,7 @@ In the initial extruder setup, pressing Enter saves the entered value immediatel
 
 This release is experimental and has several known limitations.
 
-- Automatic fan maintenance intervals require at least 90 days of Moonraker history; manual intervals can be used when automatic calculation is unavailable.
+- Automatic fan maintenance intervals require at least 30 days of Moonraker history; manual intervals can be used when automatic calculation is unavailable.
 - The first-install history checkpoint issue found in diag.17 was fixed in diag.18 and verified on a clean Creator 5 Pro installation. Existing installations with previously blocked or manually edited checkpoints may still need individual investigation; see [Known Issues](KNOWN_ISSUES.md).
 - Spoolman Test Connection may report a false network permission error even when URL verification, filament retrieval and synchronization work.
 - A configurable printer commissioning date has not yet been implemented.
@@ -306,7 +306,7 @@ Community contributions, pull requests and independent forks are welcome under t
 
 **Experimental public beta**
 
-Current version: **1.5.0-beta.24-diag.24**
+Current version: **1.5.0-beta.25-diag.25**
 
 Development by the original author continues on a low-activity basis as time permits. There is no fixed release schedule, and response times or future support cannot be guaranteed.
 
