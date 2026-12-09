@@ -105,3 +105,25 @@ class PrinterRegistry:
                 self._write(records)
                 return {"status": "registered", "printer_id": record["id"]}
             return decision
+
+
+    def confirm_identity(self, printer_id, evidence):
+        """Explicitly associate new hardware evidence with an existing UUID.
+
+        The caller must obtain user approval before invoking this operation.
+        Never transfer evidence already owned by another registered printer.
+        """
+        evidence = set(evidence)
+        if not evidence:
+            raise ValueError("Hardware evidence required")
+        with self.lock:
+            records = self.read()
+            if printer_id not in records:
+                raise ValueError("Unknown printer UUID")
+            for key, record in records.items():
+                if key != printer_id and evidence.intersection(record.get("hardware_evidence", [])):
+                    raise ValueError("Hardware identity conflict")
+            record = records[printer_id]
+            record["hardware_evidence"] = sorted(evidence.union(record.get("hardware_evidence", [])))
+            self._write(records)
+            return {"status": "matched", "printer_id": printer_id}
