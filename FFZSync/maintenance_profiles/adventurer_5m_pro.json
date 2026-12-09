@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "model_id": "adventurer_5m_pro",
+  "display_name": "Adventurer 5M Pro",
+  "physical_extruders": 1,
+  "physical_nozzles": 1,
+  "status": "draft",
+  "tasks": [],
+  "source_status": "Existing FFZ defaults only; manufacturer recommendations pending verification"
+}
