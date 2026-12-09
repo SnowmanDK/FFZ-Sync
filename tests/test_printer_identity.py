@@ -133,3 +133,14 @@ class PrinterIdentityTests(unittest.TestCase):
             self.assertEqual(identity.resolve_connected_printer(registry, "192.168.1.8", request)["status"], "unregistered")
             self.assertEqual(identity.resolve_connected_printer(registry, "192.168.1.9", request)["printer_id"], first["printer_id"])
             self.assertEqual(len(registry.read()), 1)
+
+
+    def test_legacy_migration_requires_confirmation_and_unique_owner(self):
+        records = {"a": {"migrated_legacy_keys": ["old-key"]}, "b": {}}
+        before = repr(records)
+        plan = identity.plan_legacy_migration
+        self.assertEqual(plan(records, "b", "new-key")["status"], "confirmation_required")
+        self.assertEqual(plan(records, "b", "new-key", confirmed=True)["status"], "ready")
+        self.assertEqual(plan(records, "a", "old-key", confirmed=True)["status"], "already_migrated")
+        self.assertEqual(plan(records, "b", "old-key", confirmed=True)["status"], "conflict")
+        self.assertEqual(repr(records), before)
