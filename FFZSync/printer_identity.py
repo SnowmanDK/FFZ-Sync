@@ -127,3 +127,14 @@ class PrinterRegistry:
             record["hardware_evidence"] = sorted(evidence.union(record.get("hardware_evidence", [])))
             self._write(records)
             return {"status": "matched", "printer_id": printer_id}
+
+
+def resolve_connected_printer(registry, address, moonraker_request, register=False):
+    """Resolve fresh hardware evidence, never a cached address association.
+
+    Only a successful hardware match or explicit registration yields a UUID.
+    Callers must suspend maintenance writes for all other decisions.
+    """
+    evidence = read_hardware_identity(address, moonraker_request)
+    decision = registry.resolve(evidence, register=register)
+    return decision
