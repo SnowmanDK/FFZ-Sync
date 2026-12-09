@@ -1,4 +1,5 @@
 """Physical extruder inventory and Moonraker-based maintenance accounting."""
+import datetime
 import json
 import math
 import os
@@ -11,7 +12,7 @@ import urllib.request
 SLOTS = ("S1", "S2", "S3", "S4")
 TASKS = ("feed_gear", "cooling_fan", "heatsink_fan")
 DAY = 86400
-WINDOW = 90 * DAY
+WINDOW = 30 * DAY
 PAGE_SIZE = 50
 MAX_PAGES = 100
 
@@ -69,12 +70,14 @@ def history(printer, since, before):
 
 def recent_print_usage(printer, now):
     """Treat the window as unknown unless retained history reaches its start."""
-    since = now - WINDOW
+    today = datetime.datetime.fromtimestamp(now).date()
+    since = datetime.datetime.combine(today - datetime.timedelta(days=30), datetime.time.min).timestamp()
+    now = datetime.datetime.combine(today, datetime.time.min).timestamp()
     # Moonraker filters "before" by end time and "since" by start time.
     previous = moonraker(printer, "/server/history/list", before=since,
                          order="desc", limit=1)["jobs"]
     if not previous or not number(previous[0].get("start_time")):
-        raise ValueError("Moonraker history does not cover 90 days")
+        raise ValueError("Moonraker history does not cover 30 days")
     seconds = 0
     for job in history(printer, previous[0]["start_time"], now):
         start, end, duration = (job.get(key) for key in ("start_time", "end_time", "print_duration"))
@@ -85,9 +88,9 @@ def recent_print_usage(printer, now):
         if end <= since:
             continue
         if end > now or start < since:
-            raise ValueError("A print crosses the 90-day boundary; active time within the window is unknown")
+            raise ValueError("A print crosses the 30-day boundary; active time within the window is unknown")
         seconds += duration
-    hours_per_day = seconds / (90 * 3600)
+    hours_per_day = seconds / (30 * 3600)
     return {"hours_per_day": hours_per_day, "months": fan_interval(hours_per_day)}
 
 
@@ -138,7 +141,7 @@ class ExtruderRegistry:
     def view(self, printer):
         with self.lock:
             data = self.read().get(printer)
-            activity = self.activity.get(printer, (0, {}))[1]
+            activity = self.activity.get(printer, (0, (data or {}).get("activity", {})))[1]
             return {"printer": printer, "registry": data, "activity": activity,
                     "scan_status": self.scan_status.get(printer, "")}
 
@@ -278,15 +281,30 @@ class ExtruderRegistry:
 
     def refresh_activity(self, printer):
         now = time.time()
+        today = datetime.date.fromtimestamp(now).isoformat()
         with self.lock:
+            data = self.read().get(printer)
+            if data is None:
+                return
+            saved = data.get("activity", {})
+            if saved.get("calculation_date") == today:
+                return
             last = self.activity.get(printer)
-            if last and now - last[0] < (3600 if "months" in last[1] else 300):
+            if last and now - last[0] < 300:
                 return
         try:
             result = recent_print_usage(printer, now)
+            result.update(calculation_date=today, calculated_at=now)
         except (OSError, ValueError, KeyError, TypeError) as exc:
-            result = {"error": str(exc)}
+            with self.lock:
+                self.activity[printer] = (now, {**saved, "error": str(exc)})
+            return
         with self.lock:
+            printers = self.read()
+            if printer not in printers:
+                return
+            printers[printer]["activity"] = result
+            self.write(printers)
             self.activity[printer] = (now, result)
 
     @staticmethod
