@@ -1,5 +1,9 @@
 # FFZ Sync — Version History
 
+## 1.5.0-beta.22-diag.22
+
+- Work in progress: daily persisted 30-day maintenance activity calculation.
+
 ## 1.5.0-beta.21-diag.21 (Experimental)
 
 - Correct the initial Feed Motor Gear cleaning baseline for extruders without recorded service history: accumulated extruder lifetime is counted from commissioning rather than from FFZ Sync installation.
