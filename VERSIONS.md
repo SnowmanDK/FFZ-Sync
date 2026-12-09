@@ -1,5 +1,13 @@
 # FFZ Sync — Version History
 
+## 1.5.0-beta.21-diag.21 (Experimental)
+
+- Correct the initial Feed Motor Gear cleaning baseline for extruders without recorded service history: accumulated extruder lifetime is counted from commissioning rather than from FFZ Sync installation.
+- Preserve an existing recorded service baseline when migrating older extruder registries; lifetime corrections retain the amount consumed since a recorded service.
+- Clarify the Feed Motor Gear counter label when no service has been recorded.
+- Add regression coverage for new installations, legacy migration and manual lifetime corrections.
+- Hardware validation pending.
+
 ## 1.5.0-beta.20-diag.20 (Experimental)
 
 - Resolve Orca preset source using preset metadata when preset names omit the `@User`, `@System` or `@Orca` suffix.
