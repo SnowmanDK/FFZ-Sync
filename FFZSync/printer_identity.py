@@ -1,5 +1,9 @@
 """Hardware evidence for physical printer identity; never use IP as identity."""
 import re
+import json
+import os
+import tempfile
+import threading
 import uuid
 
 
@@ -60,3 +64,45 @@ def read_hardware_identity(printer, moonraker_request):
     if not isinstance(info, dict):
         raise ValueError("Missing Moonraker system information")
     return hardware_evidence(info)
+
+
+class PrinterRegistry:
+    """Persist UUIDs independently of network addresses and Orca profiles."""
+    def __init__(self, directory):
+        self.path = os.path.join(directory, "printer_registry.json")
+        self.lock = threading.RLock()
+
+    def read(self):
+        try:
+            with open(self.path, encoding="utf-8") as file:
+                data = json.load(file)
+        except FileNotFoundError:
+            return {}
+        if data.get("schema_version") != 1 or not isinstance(data.get("printers"), dict):
+            raise ValueError("Invalid printer registry")
+        return data["printers"]
+
+    def _write(self, records):
+        directory = os.path.dirname(self.path)
+        os.makedirs(directory, exist_ok=True)
+        fd, temporary = tempfile.mkstemp(dir=directory, prefix=".printer_registry_")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as file:
+                json.dump({"schema_version": 1, "printers": records}, file, indent=2)
+                file.flush()
+                os.fsync(file.fileno())
+            os.replace(temporary, self.path)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+
+    def resolve(self, evidence, register=False):
+        with self.lock:
+            records = self.read()
+            decision = match_printer(records, evidence)
+            if register and decision["status"] == "unregistered":
+                record = new_printer_record(evidence)
+                records[record["id"]] = record
+                self._write(records)
+                return {"status": "registered", "printer_id": record["id"]}
+            return decision
