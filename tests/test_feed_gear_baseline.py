@@ -1,0 +1,94 @@
+"""Regression tests for Feed Motor Gear lifetime-based service accounting."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from FFZSync.extruders import ExtruderRegistry
+
+
+class FeedGearBaselineTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.registry = ExtruderRegistry(self.temp.name)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def save(self, component):
+        data = {
+            "reference": {"time": 100, "approved_at": 100, "total_hours": 276,
+                          "source": "manual_printer_counter"},
+            "extruders": [component], "assignments": {"S1": component["id"]},
+            "assignment_history": [{"slot": "S1", "id": component["id"], "time": 100}],
+        }
+        self.registry.write({"printer": data})
+        return data
+
+    def test_new_component_counts_existing_lifetime_from_first_service(self):
+        component = self.registry.component("Extruder A", 69.05, 100)
+        gear = component["tasks"]["feed_gear"]
+        self.assertEqual(gear["baseline_hours"], 0)
+        self.assertEqual(component["hours"] - gear["baseline_hours"], 69.05)
+        self.assertEqual(gear["history"], [])
+
+    def test_upgrade_migrates_unserviced_legacy_baseline_once(self):
+        component = self.registry.component("Extruder A", 69.05, 100)
+        gear = component["tasks"]["feed_gear"]
+        gear.pop("baseline_version")
+        gear["baseline_hours"] = 68.65
+        self.save(component)
+
+        loaded = self.registry.read()["printer"]["extruders"][0]
+        self.assertEqual(loaded["tasks"]["feed_gear"]["baseline_hours"], 0)
+        self.assertEqual(loaded["tasks"]["feed_gear"]["baseline_version"], 2)
+
+        # A second read must not reset a manually/service-adjusted baseline.
+        loaded["tasks"]["feed_gear"]["baseline_hours"] = 10
+        self.registry.write({"printer": {"reference": {"time": 100},
+                                         "extruders": [loaded],
+                                         "assignments": {}, "assignment_history": []}})
+        self.assertEqual(self.registry.read()["printer"]["extruders"][0]
+                         ["tasks"]["feed_gear"]["baseline_hours"], 10)
+
+    def test_upgrade_preserves_recorded_service_baseline(self):
+        component = self.registry.component("Extruder A", 69.05, 100)
+        gear = component["tasks"]["feed_gear"]
+        gear.pop("baseline_version")
+        gear["baseline_hours"] = 40
+        gear["history"] = [{"time": 90, "hours": 40}]
+        self.save(component)
+
+        loaded = self.registry.read()["printer"]["extruders"][0]["tasks"]["feed_gear"]
+        self.assertEqual(loaded["baseline_hours"], 40)
+        self.assertEqual(loaded["history"], [{"time": 90, "hours": 40}])
+        self.assertEqual(loaded["baseline_version"], 2)
+
+    def test_manual_lifetime_correction_without_service_changes_usage(self):
+        component = self.registry.component("Extruder A", 69.05, 100)
+        self.save(component)
+        component_id = component["id"]
+        result = self.registry.update("printer", {
+            "action": "edit", "id": component_id, "name": "Extruder A",
+            "hours": 70.0, "original_hours": 69.05,
+        })
+        gear = result["tasks"]["feed_gear"]
+        self.assertEqual(result["hours"] - gear["baseline_hours"], 70.0)
+
+    def test_manual_lifetime_correction_after_service_preserves_since_service_usage(self):
+        component = self.registry.component("Extruder A", 69.05, 100)
+        gear = component["tasks"]["feed_gear"]
+        gear["baseline_hours"] = 60
+        gear["history"] = [{"time": 90, "hours": 60}]
+        self.save(component)
+
+        result = self.registry.update("printer", {
+            "action": "edit", "id": component["id"], "name": "Extruder A",
+            "hours": 70.0, "original_hours": 69.05,
+        })
+        self.assertEqual(result["tasks"]["feed_gear"]["baseline_hours"], 60.95)
+        self.assertAlmostEqual(result["hours"] - result["tasks"]["feed_gear"]["baseline_hours"], 9.05)
+
+
+if __name__ == "__main__":
+    unittest.main()
