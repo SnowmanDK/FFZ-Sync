@@ -1,5 +1,9 @@
 # FFZ Sync — Version History
 
+## 1.5.0-beta.24-diag.24 (development)
+
+- Begin model-specific maintenance profiles and physical printer isolation.
+
 ## 1.5.0-beta.23-diag.23
 
 - Development version.
