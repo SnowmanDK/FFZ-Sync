@@ -118,3 +118,18 @@ class PrinterIdentityTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 registry.confirm_identity(a, ["mac:00:11:22:33:44:56"])
             self.assertEqual(Path(registry.path).read_bytes(), before)
+
+
+    def test_connected_printer_dhcp_reuse(self):
+        with tempfile.TemporaryDirectory() as directory:
+            registry = identity.PrinterRegistry(directory)
+            hardware = {"192.168.1.8": "00:11:22:33:44:55"}
+            def request(address, path):
+                self.assertEqual(path, "/machine/system_info")
+                return {"system_info": {"network": {"wlan0": {"mac_address": hardware[address]}}}}
+            first = identity.resolve_connected_printer(registry, "192.168.1.8", request, register=True)
+            hardware["192.168.1.9"] = hardware["192.168.1.8"]
+            hardware["192.168.1.8"] = "00:11:22:33:44:56"
+            self.assertEqual(identity.resolve_connected_printer(registry, "192.168.1.8", request)["status"], "unregistered")
+            self.assertEqual(identity.resolve_connected_printer(registry, "192.168.1.9", request)["printer_id"], first["printer_id"])
+            self.assertEqual(len(registry.read()), 1)
