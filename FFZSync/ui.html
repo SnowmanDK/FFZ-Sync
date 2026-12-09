@@ -969,7 +969,7 @@
             const title = extruderTasks[task];
             return `<section class="service-task" data-extruder-task="${task}">
                 <div class="maintenance-line"><b class="maintenance-heading">${title}</b></div>
-                <div>${service.history.length ? "Since service" : "Since tracking began"}: <b>${format(elapsed)}</b></div>
+                <div>${service.history.length ? "Since service" : isGear ? "Since extruder commissioning" : "Since tracking began"}: <b>${format(elapsed)}</b></div>
                 <div class="service-track" role="progressbar" aria-label="${title}" ${span > 0 ? `aria-valuenow="${Math.min(100, percent).toFixed(1)}"` : ""}>
                     <div class="service-fill ${percent >= 100 ? "due" : percent >= 80 ? "warning" : ""}" style="width:${Math.min(100, percent)}%"></div>
                 </div>
