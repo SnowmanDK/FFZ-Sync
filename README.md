@@ -306,7 +306,7 @@ Community contributions, pull requests and independent forks are welcome under t
 
 **Experimental public beta**
 
-Current version: **1.5.0-beta.23-diag.23**
+Current version: **1.5.0-beta.24-diag.24**
 
 Development by the original author continues on a low-activity basis as time permits. There is no fixed release schedule, and response times or future support cannot be guaranteed.
 
