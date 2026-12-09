@@ -1,0 +1,47 @@
+"""Hardware evidence for physical printer identity; never use IP as identity."""
+import re
+import uuid
+
+
+def hardware_evidence(system_info):
+    evidence = set()
+    for name, interface in system_info.get("network", {}).items():
+        if not name.startswith(("eth", "en", "wlan", "wl")):
+            continue
+        mac = str(interface.get("mac_address", "")).lower().replace("-", ":")
+        if re.fullmatch(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}", mac):
+            first = int(mac[:2], 16)
+            if not first & 3 and mac != "00:00:00:00:00:00":
+                evidence.add("mac:" + mac)
+    for section, prefix in (("sd_info", "storage"), ("cpu_info", "cpu")):
+        serial = str(system_info.get(section, {}).get("serial_number") or "").strip().lower()
+        if serial and serial not in ("unknown", "none", "n/a") and set(serial) != {"0"}:
+            evidence.add(prefix + ":" + serial)
+    return sorted(evidence)
+
+
+def match_printer(registry, evidence):
+    """Return a decision without mutating persistent data."""
+    evidence = set(evidence)
+    if not evidence:
+        return {"status": "manual_required"}
+    matches = {key for key, record in registry.items()
+               if evidence.intersection(record.get("hardware_evidence", []))}
+    if len(matches) > 1:
+        return {"status": "conflict", "candidates": sorted(matches)}
+    if matches:
+        key = next(iter(matches))
+        known = set(registry[key].get("hardware_evidence", []))
+        # A changed primary MAC with only secondary evidence requires confirmation.
+        macs = {value for value in evidence if value.startswith("mac:")}
+        old_macs = {value for value in known if value.startswith("mac:")}
+        if macs and old_macs and not macs.intersection(old_macs):
+            return {"status": "confirmation_required", "printer_id": key}
+        return {"status": "matched", "printer_id": key}
+    return {"status": "unregistered"}
+
+
+def new_printer_record(evidence):
+    if not evidence:
+        raise ValueError("Hardware evidence required for automatic registration")
+    return {"id": str(uuid.uuid4()), "hardware_evidence": sorted(set(evidence))}
