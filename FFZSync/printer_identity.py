@@ -138,3 +138,21 @@ def resolve_connected_printer(registry, address, moonraker_request, register=Fal
     evidence = read_hardware_identity(address, moonraker_request)
     decision = registry.resolve(evidence, register=register)
     return decision
+
+
+def plan_legacy_migration(records, printer_id, legacy_key, confirmed=False):
+    """Validate a proposed legacy migration without changing either registry.
+
+    legacy_key is an opaque historical data key, never hardware evidence.
+    A caller must explicitly confirm ownership before copying any data.
+    """
+    if printer_id not in records:
+        raise ValueError("Unknown printer UUID")
+    if not isinstance(legacy_key, str) or not legacy_key.strip():
+        raise ValueError("Missing legacy data key")
+    for key, record in records.items():
+        if legacy_key in record.get("migrated_legacy_keys", []):
+            return {"status": "already_migrated" if key == printer_id else "conflict"}
+    if not confirmed:
+        return {"status": "confirmation_required"}
+    return {"status": "ready", "printer_id": printer_id, "legacy_key": legacy_key}
