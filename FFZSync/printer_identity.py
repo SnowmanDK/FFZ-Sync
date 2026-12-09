@@ -45,3 +45,18 @@ def new_printer_record(evidence):
     if not evidence:
         raise ValueError("Hardware evidence required for automatic registration")
     return {"id": str(uuid.uuid4()), "hardware_evidence": sorted(set(evidence))}
+
+
+def read_hardware_identity(printer, moonraker_request):
+    """Read hardware evidence using the caller's existing Moonraker transport.
+
+    Transport failures propagate; an unavailable printer is not a new printer.
+    """
+    response = moonraker_request(printer, "/machine/system_info")
+    if not isinstance(response, dict):
+        raise ValueError("Invalid Moonraker system information")
+    result = response.get("result", response)
+    info = result.get("system_info")
+    if not isinstance(info, dict):
+        raise ValueError("Missing Moonraker system information")
+    return hardware_evidence(info)
