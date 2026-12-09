@@ -2,7 +2,6 @@
 import re
 import json
 import os
-import tempfile
 import threading
 import uuid
 
@@ -85,9 +84,9 @@ class PrinterRegistry:
     def _write(self, records):
         directory = os.path.dirname(self.path)
         os.makedirs(directory, exist_ok=True)
-        fd, temporary = tempfile.mkstemp(dir=directory, prefix=".printer_registry_")
+        temporary = self.path + ".tmp"
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as file:
+            with open(temporary, "w", encoding="utf-8") as file:
                 json.dump({"schema_version": 1, "printers": records}, file, indent=2)
                 file.flush()
                 os.fsync(file.fileno())
