@@ -165,3 +165,19 @@ class PrinterIdentityTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             identity.migrate_keyed_records(data, "old", "uuid", ("printers",))
         self.assertEqual(repr(data), before)
+
+
+    def test_migration_journal_recovery(self):
+        records = {"uuid": {"hardware_evidence": ["mac:00:11:22:33:44:55"]}}
+        changes = {"extruders": {"before": {"old": {"hours": 100}},
+                                 "after": {"uuid": {"hours": 100}}}}
+        journal = identity.prepare_migration_journal(records, "uuid", "old", changes, confirmed=True)
+        self.assertEqual(journal["status"], "prepared")
+        self.assertNotIn("migrated_legacy_keys", records["uuid"])
+        self.assertEqual(journal["printer_registry"]["after"]["uuid"]["migrated_legacy_keys"], ["old"])
+        snapshots = journal["changes"]["extruders"]
+        self.assertEqual(identity.migration_recovery_action(snapshots["before"], snapshots), "apply")
+        self.assertEqual(identity.migration_recovery_action(snapshots["after"], snapshots), "already_applied")
+        self.assertEqual(identity.migration_recovery_action({"uuid": {"hours": 101}}, snapshots), "conflict")
+        changes["extruders"]["after"]["uuid"]["hours"] = 0
+        self.assertEqual(snapshots["after"]["uuid"]["hours"], 100)
