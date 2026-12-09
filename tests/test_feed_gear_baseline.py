@@ -76,8 +76,9 @@ class FeedGearBaselineTests(unittest.TestCase):
             "action": "edit", "id": component_id, "name": "Extruder A",
             "hours": 70.0, "original_hours": 69.05,
         })
-        gear = result["tasks"]["feed_gear"]
-        self.assertEqual(result["hours"] - gear["baseline_hours"], 70.0)
+        component = result["extruders"][0]
+        gear = component["tasks"]["feed_gear"]
+        self.assertEqual(component["hours"] - gear["baseline_hours"], 70.0)
 
     def test_manual_lifetime_correction_after_service_preserves_since_service_usage(self):
         component = self.registry.component("Extruder A", 69.05, 100)
@@ -90,8 +91,9 @@ class FeedGearBaselineTests(unittest.TestCase):
             "action": "edit", "id": component["id"], "name": "Extruder A",
             "hours": 70.0, "original_hours": 69.05,
         })
-        self.assertEqual(result["tasks"]["feed_gear"]["baseline_hours"], 60.95)
-        self.assertAlmostEqual(result["hours"] - result["tasks"]["feed_gear"]["baseline_hours"], 9.05)
+        component = result["extruders"][0]
+        self.assertEqual(component["tasks"]["feed_gear"]["baseline_hours"], 60.95)
+        self.assertAlmostEqual(component["hours"] - component["tasks"]["feed_gear"]["baseline_hours"], 9.05)
 
 
 if __name__ == "__main__":
