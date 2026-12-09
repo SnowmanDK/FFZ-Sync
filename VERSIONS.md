@@ -1,5 +1,9 @@
 # FFZ Sync — Version History
 
+## 1.5.0-beta.25-diag.25 (development)
+
+- Corrected current activity labels and requirements to 30 completed calendar days.
+
 ## 1.5.0-beta.24-diag.24 (development)
 
 - Begin model-specific maintenance profiles and physical printer isolation.
