@@ -1000,8 +1000,8 @@
             const {registry, printer, activity, scan_status: scanStatus} = extruderView;
             const now = Date.now() / 1000;
             extruderActivity.textContent = registry ? [
-                activity?.months ? `90-day average: ${nozzleTimeText(activity.hours_per_day)} active print time/day.`
-                    : activity?.error ? `Automatic intervals unavailable. ${activity.error}.` : "Waiting for 90-day Moonraker history.",
+                activity?.months ? `30-day average: ${nozzleTimeText(activity.hours_per_day)} active print time/day.`
+                    : activity?.error ? `Automatic intervals unavailable. ${activity.error}.` : "Waiting for 30-day Moonraker history.",
                 scanStatus ? `Usage tracking paused: ${scanStatus}` : ""
             ].filter(Boolean).join(" ") : "";
             const signature = JSON.stringify([printer, registry, activity?.months, maintenancePrinterName,
