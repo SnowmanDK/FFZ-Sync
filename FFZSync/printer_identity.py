@@ -156,3 +156,25 @@ def plan_legacy_migration(records, printer_id, legacy_key, confirmed=False):
     if not confirmed:
         return {"status": "confirmation_required"}
     return {"status": "ready", "printer_id": printer_id, "legacy_key": legacy_key}
+
+
+def migrate_keyed_records(data, legacy_key, printer_id, sections):
+    """Prepare a copy of keyed legacy records; never overwrite UUID data.
+
+    This pure transformation is deliberately separate from approval and disk
+    writes. The caller must validate ownership and commit all affected data
+    together before recording migration completion.
+    """
+    import copy
+    if legacy_key == printer_id:
+        raise ValueError("Legacy and destination keys must differ")
+    result = copy.deepcopy(data)
+    for section in sections:
+        records = result.get(section, {})
+        if not isinstance(records, dict):
+            raise ValueError("Invalid migration section: " + section)
+        if legacy_key in records and printer_id in records:
+            raise ValueError("Destination already contains data: " + section)
+        if legacy_key in records:
+            records[printer_id] = records.pop(legacy_key)
+    return result
