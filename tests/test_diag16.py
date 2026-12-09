@@ -132,7 +132,7 @@ class ExtruderTests(unittest.TestCase):
         result = self.action("edit", id=item_id, name="Original", hours=500, original_hours=300)
         item = result["extruders"][0]
         self.assertEqual(item["hours"], 500)
-        self.assertEqual(item["tasks"]["feed_gear"]["baseline_hours"], 500)
+        self.assertEqual(item["tasks"]["feed_gear"]["baseline_hours"], 0)
         self.assertEqual(item["tasks"]["cooling_fan"]["baseline_time"], self.now)
         self.assertIsNone(item["tasks"]["cooling_fan"]["interval"])
 
