@@ -5,6 +5,7 @@
 - Correct the initial Feed Motor Gear cleaning baseline for extruders without recorded service history: accumulated extruder lifetime is counted from commissioning rather than from FFZ Sync installation.
 - Preserve an existing recorded service baseline when migrating older extruder registries; lifetime corrections retain the amount consumed since a recorded service.
 - Clarify the Feed Motor Gear counter label when no service has been recorded.
+- Display elapsed and remaining calendar time in whole days, and operating-time values in hours and minutes rather than decimal hours.
 - Add regression coverage for new installations, legacy migration and manual lifetime corrections.
 - Hardware validation pending.
 
