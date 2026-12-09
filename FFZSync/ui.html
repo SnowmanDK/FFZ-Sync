@@ -244,8 +244,8 @@
         <button class="btn" id="maintenance-nozzles-tab" type="button" aria-pressed="true" onclick="selectMaintenanceTab('nozzles')">Nozzles</button>
         <button class="btn" id="maintenance-extruders-tab" type="button" aria-pressed="false" onclick="selectMaintenanceTab('extruders')">Extruders</button>
       </div>
-      <div id="maintenance-nozzles">            <section class="settings-card">
-                <div class="section-title">Nozzle Manager</div>
+      <div id="maintenance-nozzles">            <details id="nozzle-manager" class="settings-card">
+                <summary style="cursor:pointer;font-weight:600;">Nozzle Manager</summary>
                 <div style="font-size:11px;color:#aaa;margin-bottom:8px;">Manage physical nozzles here. Select the mounted nozzle from the top-right corner of each filament channel. Completed single- and multi-tool prints are estimated from G-code after nozzle assignment; cancelled and failed jobs use the last documented G-code prefix. Estimates are not exact measurements.</div>
                 <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:end;">
                     <label style="flex:1 1 95px;min-width:85px;font-size:11px;">Name
@@ -267,7 +267,7 @@
                     <div id="nozzle-registry-list" style="margin-top:8px;"></div>
                 </div>
                 <div id="nozzle-registry-status" role="status" style="font-size:11px;color:#aaa;margin-top:8px;"></div>
-            </section>
+            </details>
 <div id="maintenance-overview" class="maintenance-overview"></div></div>
       <div id="maintenance-extruders" hidden><div id="extruder-activity"></div>
         <div id="extruder-message" role="status"></div>
