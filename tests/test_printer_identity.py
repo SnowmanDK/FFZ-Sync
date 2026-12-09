@@ -1,6 +1,7 @@
 import importlib.util
 from pathlib import Path
 import unittest
+import tempfile
 
 spec = importlib.util.spec_from_file_location("printer_identity", Path(__file__).resolve().parents[1] / "FFZSync" / "printer_identity.py")
 identity = importlib.util.module_from_spec(spec)
@@ -52,3 +53,44 @@ class PrinterIdentityTests(unittest.TestCase):
                     "profile": profile}
             self.assertEqual(identity.match_printer(registry, identity.hardware_evidence(info)),
                              {"status": "matched", "printer_id": record["id"]})
+
+    def test_persistent_registry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            first = identity.PrinterRegistry(directory)
+            a = first.resolve(["mac:00:11:22:33:44:55"], register=True)
+            b = first.resolve(["mac:00:11:22:33:44:56"], register=True)
+            second = identity.PrinterRegistry(directory)
+            self.assertNotEqual(a["printer_id"], b["printer_id"])
+            self.assertEqual(second.resolve(["mac:00:11:22:33:44:55"])["printer_id"], a["printer_id"])
+            self.assertEqual(second.resolve(["mac:00:11:22:33:44:56"])["printer_id"], b["printer_id"])
+            self.assertEqual(second.resolve([], register=True)["status"], "manual_required")
+            self.assertEqual(len(second.read()), 2)
+
+    def test_corrupt_registry_not_overwritten(self):
+        with tempfile.TemporaryDirectory() as directory:
+            registry = identity.PrinterRegistry(directory)
+            Path(registry.path).write_text("invalid", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                registry.resolve(["mac:00:11:22:33:44:55"], register=True)
+            self.assertEqual(Path(registry.path).read_text(encoding="utf-8"), "invalid")
+
+    def test_address_reuse_and_swap(self):
+        with tempfile.TemporaryDirectory() as directory:
+            registry = identity.PrinterRegistry(directory)
+            devices = {"a": "00:11:22:33:44:55", "b": "00:11:22:33:44:56"}
+            def resolve(device, address):
+                info = {"network": {"wlan0": {"mac_address": devices[device],
+                    "ip_addresses": [{"address": address}]}}}
+                return registry.resolve(identity.hardware_evidence(info), register=True)["printer_id"]
+            a = resolve("a", "192.168.1.8")
+            b = resolve("b", "192.168.1.9")
+            self.assertEqual(resolve("a", "192.168.1.9"), a)
+            self.assertEqual(resolve("b", "192.168.1.8"), b)
+            devices["c"] = "00:11:22:33:44:57"
+            self.assertNotIn(resolve("c", "192.168.1.8"), (a, b))
+
+    def test_offline_transport(self):
+        def offline(printer, path):
+            raise TimeoutError("offline")
+        with self.assertRaises(TimeoutError):
+            identity.read_hardware_identity("192.168.1.8", offline)
