@@ -178,3 +178,34 @@ def migrate_keyed_records(data, legacy_key, printer_id, sections):
         if legacy_key in records:
             records[printer_id] = records.pop(legacy_key)
     return result
+
+
+def prepare_migration_journal(records, printer_id, legacy_key, changes, confirmed=False):
+    """Build a recoverable transaction description before any file is changed.
+
+    Each change contains a logical registry name and its complete before/after
+    snapshots. The executor must persist the journal before applying changes.
+    """
+    import copy
+    decision = plan_legacy_migration(records, printer_id, legacy_key, confirmed)
+    if decision["status"] != "ready":
+        return decision
+    if not changes or any(not isinstance(change, dict) or
+                          set(change) != {"before", "after"} for change in changes.values()):
+        raise ValueError("Invalid migration snapshots")
+    updated = copy.deepcopy(records)
+    updated[printer_id].setdefault("migrated_legacy_keys", []).append(legacy_key)
+    if "printer_registry" in changes:
+        raise ValueError("Printer registry completion is managed separately")
+    return {"status": "prepared", "printer_id": printer_id, "legacy_key": legacy_key,
+            "changes": copy.deepcopy(changes),
+            "printer_registry": {"before": copy.deepcopy(records), "after": updated}}
+
+
+def migration_recovery_action(current, snapshots):
+    """Classify a registry after interruption without overwriting newer data."""
+    if current == snapshots["after"]:
+        return "already_applied"
+    if current == snapshots["before"]:
+        return "apply"
+    return "conflict"
