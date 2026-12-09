@@ -107,7 +107,22 @@ class ExtruderRegistry:
             return {}
         if not isinstance(data, dict) or data.get("schema_version") != 1 or not isinstance(data.get("printers"), dict):
             raise ValueError("Invalid extruder registry")
-        return data["printers"]
+        printers = data["printers"]
+        migrated = False
+        for printer_data in printers.values():
+            for component in printer_data.get("extruders", []):
+                gear = component.get("tasks", {}).get("feed_gear")
+                if not isinstance(gear, dict) or gear.get("baseline_version") == 2:
+                    continue
+                # Before baseline_version 2, an empty service history means no
+                # service was recorded. Count the component's full lifetime.
+                if not gear.get("history"):
+                    gear["baseline_hours"] = 0
+                gear["baseline_version"] = 2
+                migrated = True
+        if migrated:
+            self.write(printers)
+        return printers
 
     def write(self, printers):
         os.makedirs(self.directory, exist_ok=True)
@@ -155,7 +170,9 @@ class ExtruderRegistry:
         return {"id": secrets.token_hex(8), "name": name.strip(), "hours": hours,
                 "commissioned_at": now, "tasks": {
                     task: {"interval": 3000 if task == "feed_gear" else None,
-                           "baseline_hours": hours, "baseline_time": now, "history": []}
+                           "baseline_hours": 0 if task == "feed_gear" else hours,
+                           "baseline_time": now, "history": [],
+                           **({"baseline_version": 2} if task == "feed_gear" else {})}
                     for task in TASKS}}
 
     @staticmethod
@@ -221,7 +238,11 @@ class ExtruderRegistry:
                         if original != component["hours"]:
                             raise ValueError("Lifetime updated while editing. Close and reopen the editor to review it.")
                         gear = component["tasks"]["feed_gear"]
-                        gear["baseline_hours"] += hours - component["hours"]
+                        # A lifetime correction must preserve the amount already
+                        # consumed since a recorded service. With no service
+                        # history, the full lifetime remains the service usage.
+                        if gear.get("history"):
+                            gear["baseline_hours"] += hours - component["hours"]
                         component["hours"] = hours
                     component["name"] = name.strip()
                 elif action in ("interval", "service"):
