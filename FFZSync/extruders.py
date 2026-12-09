@@ -46,6 +46,46 @@ def decimal_number(value):
     return float(value)
 
 
+def factory_intervals():
+    return {"feed_gear": 3000, "load_thresholds": [5, 10],
+            "cooling_fan": [9, 6, 3], "heatsink_fan": [9, 6, 3]}
+
+
+def validate_intervals(values):
+    if not isinstance(values, dict) or set(values) != set(factory_intervals()):
+        raise ValueError("Invalid maintenance defaults")
+    gear = decimal_number(values["feed_gear"])
+    thresholds = values["load_thresholds"]
+    if not isinstance(thresholds, list) or len(thresholds) != 2:
+        raise ValueError("Enter two load thresholds")
+    thresholds = [decimal_number(value) for value in thresholds]
+    if not 0 < thresholds[0] < thresholds[1] <= 24:
+        raise ValueError("Load thresholds must be increasing and within 24 hours")
+    result = {"feed_gear": gear, "load_thresholds": thresholds}
+    for task in ("cooling_fan", "heatsink_fan"):
+        months = values[task]
+        if not isinstance(months, list) or len(months) != 3 or not all(
+                type(value) is int and 1 <= value <= 120 for value in months):
+            raise ValueError("Enter three whole month intervals between 1 and 120")
+        if not months[0] >= months[1] >= months[2]:
+            raise ValueError("Higher usage must not increase the maintenance interval")
+        result[task] = months
+    return result
+
+
+def effective_interval(data, task, service, activity):
+    defaults = data.get("maintenance_defaults", factory_intervals())
+    if service.get("interval") is not None:
+        return service["interval"]
+    if task == "feed_gear":
+        return defaults[task]
+    hours = activity.get("hours_per_day")
+    if not number(hours):
+        return None
+    low, high = defaults["load_thresholds"]
+    return defaults[task][0 if hours < low else 1 if hours < high else 2]
+
+
 def fan_interval(hours_per_day):
     if hours_per_day < 5:
         return 9
@@ -172,7 +212,7 @@ class ExtruderRegistry:
             raise ValueError("Lifetime must be a nonnegative number")
         return {"id": secrets.token_hex(8), "name": name.strip(), "hours": hours,
                 "commissioned_at": now, "tasks": {
-                    task: {"interval": 3000 if task == "feed_gear" else None,
+                    task: {"interval": None,
                            "baseline_hours": 0 if task == "feed_gear" else hours,
                            "baseline_time": now, "history": [],
                            **({"baseline_version": 2} if task == "feed_gear" else {})}
@@ -220,6 +260,10 @@ class ExtruderRegistry:
                 printers[printer] = data
             elif data is None:
                 raise ValueError("Initialize Extruder Manager first")
+            elif action == "maintenance_defaults":
+                data["maintenance_defaults"] = validate_intervals(request.get("defaults"))
+            elif action == "reset_maintenance_defaults":
+                data.pop("maintenance_defaults", None)
             elif action == "add":
                 data["extruders"].append(self.component(request.get("name"), 0, now))
             else:
@@ -259,7 +303,7 @@ class ExtruderRegistry:
                     else:
                         interval = request.get("interval")
                         if task == "feed_gear":
-                            interval = decimal_number(interval)
+                            interval = None if interval is None else decimal_number(interval)
                             valid = True
                         else:
                             valid = interval is None or type(interval) is int and 1 <= interval <= 120
