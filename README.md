@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="GPLv3 license"></a>
-  <img src="https://img.shields.io/badge/version-1.5.0--beta.22--diag.22-orange" alt="Version 1.5.0-beta.20-diag.20">
+  <img src="https://img.shields.io/badge/version-1.5.0--beta.23--diag.23-orange" alt="Version 1.5.0-beta.20-diag.20">
   <img src="https://img.shields.io/badge/status-experimental-orange" alt="Experimental status">
 </p>
 
@@ -306,7 +306,7 @@ Community contributions, pull requests and independent forks are welcome under t
 
 **Experimental public beta**
 
-Current version: **1.5.0-beta.22-diag.22**
+Current version: **1.5.0-beta.23-diag.23**
 
 Development by the original author continues on a low-activity basis as time permits. There is no fixed release schedule, and response times or future support cannot be guaranteed.
 
