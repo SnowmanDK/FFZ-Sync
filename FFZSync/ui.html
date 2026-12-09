@@ -743,7 +743,11 @@
         }
         function nozzleTimeText(value) {
             const totalMinutes = Math.max(0, Math.round(Number(value || 0) * 60));
-            return `${Math.floor(totalMinutes / 60)}h${String(totalMinutes % 60).padStart(2, "0")}m`;
+            return `${Math.floor(totalMinutes / 60)}h ${String(totalMinutes % 60).padStart(2, "0")}m`;
+        }
+        function wholeDaysText(seconds, remaining = false) {
+            const days = Math.max(0, Number(seconds) / 86400);
+            return `${remaining ? Math.ceil(days) : Math.floor(days)} days`;
         }
         function readNozzleTime(hoursId, minutesId) {
             const hours = Number(document.getElementById(hoursId).value);
@@ -780,7 +784,7 @@
             document.getElementById("nozzle-edit-diameter").value = nozzle.diameter;
             document.getElementById("nozzle-edit-hours").value = Math.floor(totalMinutes / 60);
             document.getElementById("nozzle-edit-minutes").value = totalMinutes % 60;
-            document.getElementById("nozzle-edit-exact-time").textContent = `Stored precisely: ${Number(nozzle.hours).toFixed(4)} h. Unchanged unless you edit Hours or Minutes.`;
+            document.getElementById("nozzle-edit-exact-time").textContent = `Current lifetime: ${nozzleTimeText(nozzle.hours)}. Unchanged unless you edit Hours or Minutes.`;
             document.getElementById("nozzle-edit-error").textContent = "";
             document.getElementById("nozzle-edit-modal").hidden = false;
             document.getElementById("nozzle-edit-name").focus();
@@ -926,7 +930,7 @@
                 <p>${total === null
                     ? "Moonraker job history is unavailable. Enter your printer's displayed total below or set starting hours manually."
                     : `Moonraker job history totals ${nozzleTimeText(total)}. If the printer's Device Info shows a different lifetime, enter that value below.`}</p>
-                <p>Enter the total print hours shown on the printer to divide it equally among the installed extruders. For example, 274 h 57 min is 274,95 decimal hours. A comma in 274,57 means 274.57 hours. You can then adjust each estimate. Prints active at approval are excluded from later tracking.</p>
+                <p>Enter the total print time shown on the printer to divide it equally among the installed extruders. Enter time as hours and minutes (for example, 274 hours and 57 minutes). You can then adjust each estimate. Prints active at approval are excluded from later tracking.</p>
                 <form id="extruder-setup">
                     <label>Total printer hours <input type="text" inputmode="decimal" data-decimal-input name="totalHours" placeholder="${total === null ? "Enter manually" : total.toFixed(4)}"></label>
                     <label>Installed extruders <select name="count">${extruderSlots.map((_, i) =>
@@ -959,8 +963,8 @@
             const elapsed = isGear ? Math.max(0, component.hours - service.baseline_hours) : Math.max(0, now - service.baseline_time);
             const span = isGear ? interval : interval ? calendarDue(service.baseline_time, interval) - service.baseline_time : 0;
             const percent = span > 0 ? 100 * elapsed / span : 0;
-            const format = isGear ? nozzleTimeText : seconds => `${(seconds / 86400).toFixed(1)} days`;
-            const status = span > 0 ? (percent >= 100 ? "Service due" : `Remaining: ${format(span - elapsed)}`)
+            const format = isGear ? nozzleTimeText : seconds => wholeDaysText(seconds);
+            const status = span > 0 ? (percent >= 100 ? "Service due" : `Remaining: ${(isGear ? format(span - elapsed) : wholeDaysText(span - elapsed, true))}`)
                 : isGear ? "Interval disabled" : "Automatic interval unavailable";
             const units = isGear ? "h" : "months";
             const id = component.id;
@@ -996,7 +1000,7 @@
             const {registry, printer, activity, scan_status: scanStatus} = extruderView;
             const now = Date.now() / 1000;
             extruderActivity.textContent = registry ? [
-                activity?.months ? `90-day average: ${activity.hours_per_day.toFixed(2)} active print hours/day.`
+                activity?.months ? `90-day average: ${nozzleTimeText(activity.hours_per_day)} active print time/day.`
                     : activity?.error ? `Automatic intervals unavailable. ${activity.error}.` : "Waiting for 90-day Moonraker history.",
                 scanStatus ? `Usage tracking paused: ${scanStatus}` : ""
             ].filter(Boolean).join(" ") : "";
