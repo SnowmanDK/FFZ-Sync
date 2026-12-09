@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "model_id": "creator_5_pro",
+  "display_name": "Creator 5 Pro",
+  "physical_extruders": 4,
+  "physical_nozzles": 4,
+  "status": "draft",
+  "tasks": [
+    {
+      "id": "feed_gear",
+      "category": "extruder",
+      "mode": "operating_hours",
+      "interval": 3000
+    },
+    {
+      "id": "cooling_fan",
+      "category": "extruder",
+      "mode": "activity_months",
+      "thresholds": [
+        5,
+        10
+      ],
+      "intervals": [
+        9,
+        6,
+        3
+      ]
+    },
+    {
+      "id": "heatsink_fan",
+      "category": "extruder",
+      "mode": "activity_months",
+      "thresholds": [
+        5,
+        10
+      ],
+      "intervals": [
+        9,
+        6,
+        3
+      ]
+    }
+  ],
+  "source_status": "Existing FFZ defaults only; manufacturer recommendations pending verification"
+}
