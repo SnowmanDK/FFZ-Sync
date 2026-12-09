@@ -1,10 +1,14 @@
 """Regression tests for Feed Motor Gear lifetime-based service accounting."""
-import json
+import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
 
-from FFZSync.extruders import ExtruderRegistry
+SOURCE = Path(__file__).resolve().parents[1] / "FFZSync" / "extruders.py"
+SPEC = importlib.util.spec_from_file_location("ffz_extruders_test", SOURCE)
+MODULE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(MODULE)
+ExtruderRegistry = MODULE.ExtruderRegistry
 
 
 class FeedGearBaselineTests(unittest.TestCase):
