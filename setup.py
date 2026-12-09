@@ -2,7 +2,7 @@ from setuptools import setup, find_packages
 
 setup(
     name="FFZSync",
-    version="1.5.0b24.dev24",
+    version="1.5.0b25.dev25",
     author="SnowmanDK",
     description="Filament preset synchronization for Zmod-enabled Flashforge printers",
     url="https://github.com/SnowmanDK/FFZ-Sync",
