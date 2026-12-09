@@ -1,5 +1,9 @@
 # FFZ Sync — Version History
 
+## 1.5.0-beta.26-diag.26 (development)
+
+- Prepare explicit hardware identity confirmation and safe registry migration.
+
 ## 1.5.0-beta.25-diag.25 (development)
 
 - Corrected current activity labels and requirements to 30 completed calendar days.
