@@ -40,3 +40,15 @@ class PrinterIdentityTests(unittest.TestCase):
 
     def test_unknown_printer(self):
         self.assertEqual(identity.match_printer({}, ["mac:a"])["status"], "unregistered")
+
+    def test_multiple_orca_profiles_and_changed_address(self):
+        evidence = identity.hardware_evidence({"network": {"wlan0": {"mac_address": "00:11:22:33:44:55"}}})
+        record = identity.new_printer_record(evidence)
+        registry = {record["id"]: record}
+        for profile, address in (("C5 0.25", "192.168.1.8"), ("C5 0.40", "192.168.1.8"),
+                                 ("C5 Mixed", "192.168.1.99")):
+            info = {"network": {"wlan0": {"mac_address": "00:11:22:33:44:55",
+                                         "ip_addresses": [{"address": address}]}},
+                    "profile": profile}
+            self.assertEqual(identity.match_printer(registry, identity.hardware_evidence(info)),
+                             {"status": "matched", "printer_id": record["id"]})
