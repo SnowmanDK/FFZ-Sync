@@ -147,13 +147,14 @@ class ExtruderTests(unittest.TestCase):
         self.assertEqual(item["tasks"]["feed_gear"]["baseline_hours"], 300.5)
 
     def test_auto_intervals_include_idle_days_and_paginate(self):
-        boundary = self.now - extruders.WINDOW
+        midnight = extruders.datetime.datetime.combine(extruders.datetime.date.fromtimestamp(self.now), extruders.datetime.time.min).timestamp()
+        boundary = midnight - extruders.WINDOW
         prior = self.job("prior", boundary - 3600, boundary, duration=3600)
         for hours_per_day, expected in [(0, 9), (4.99, 9), (5, 6), (9.99, 6), (10, 3)]:
             duration = hours_per_day * 3600
             jobs = [self.job(str(i), boundary + 1 + i * 86400,
                              boundary + 1 + i * 86400 + duration, duration=duration)
-                    for i in range(90)] if hours_per_day else []
+                    for i in range(30)] if hours_per_day else []
 
             def moonraker(_printer, _path, **params):
                 if params["limit"] == 1:
@@ -167,11 +168,28 @@ class ExtruderTests(unittest.TestCase):
             self.assertTrue(math.isclose(result["hours_per_day"], hours_per_day))
 
     def test_insufficient_history(self):
+        self.initialize()
         with patch.object(extruders, "moonraker", return_value={"jobs": []}):
             self.registry.refresh_activity(self.printer)
         result = self.registry.view(self.printer)["activity"]
-        self.assertIn("90 days", result["error"])
+        self.assertIn("30 days", result["error"])
         self.assertNotIn("months", result)
+
+    def test_daily_activity_persistence_and_failure(self):
+        self.initialize()
+        with patch.object(extruders, "recent_print_usage", return_value={"hours_per_day": 6, "months": 6}) as calculate:
+            self.registry.refresh_activity(self.printer)
+            self.registry.refresh_activity(self.printer)
+            calculate.assert_called_once()
+        saved = self.registry.view(self.printer)["activity"]
+        self.registry = extruders.ExtruderRegistry(self.directory)
+        self.assertEqual(self.registry.view(self.printer)["activity"], saved)
+        self.now += 86400
+        with patch.object(extruders, "recent_print_usage", side_effect=OSError("offline")):
+            self.registry.refresh_activity(self.printer)
+        self.assertEqual(self.registry.view(self.printer)["activity"]["months"], 6)
+        self.assertEqual(self.registry.view(self.printer)["activity"]["calculated_at"], saved["calculated_at"])
+        self.assertEqual(extruders.ExtruderRegistry(self.directory).view(self.printer)["activity"], saved)
 
     def test_interrupted_job_uses_shared_gcode_prefix(self):
         import re
