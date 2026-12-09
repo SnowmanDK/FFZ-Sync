@@ -144,3 +144,24 @@ class PrinterIdentityTests(unittest.TestCase):
         self.assertEqual(plan(records, "a", "old-key", confirmed=True)["status"], "already_migrated")
         self.assertEqual(plan(records, "b", "old-key", confirmed=True)["status"], "conflict")
         self.assertEqual(repr(records), before)
+
+
+    def test_migration_preserves_data_and_source(self):
+        data = {"printers": {"old": {"hours": 123.45, "history": [{"job": "1"}]},
+                             "other": {"hours": 50}},
+                "checkpoints": {"old": {"end": 100}}}
+        before = repr(data)
+        migrated = identity.migrate_keyed_records(data, "old", "uuid", ("printers", "checkpoints"))
+        self.assertEqual(migrated["printers"]["uuid"], data["printers"]["old"])
+        self.assertEqual(migrated["checkpoints"]["uuid"], data["checkpoints"]["old"])
+        self.assertEqual(migrated["printers"]["other"], data["printers"]["other"])
+        self.assertNotIn("old", migrated["printers"])
+        migrated["printers"]["uuid"]["history"].clear()
+        self.assertEqual(repr(data), before)
+
+    def test_migration_rejects_existing_destination(self):
+        data = {"printers": {"old": {"hours": 10}, "uuid": {"hours": 20}}}
+        before = repr(data)
+        with self.assertRaises(ValueError):
+            identity.migrate_keyed_records(data, "old", "uuid", ("printers",))
+        self.assertEqual(repr(data), before)
