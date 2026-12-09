@@ -94,3 +94,27 @@ class PrinterIdentityTests(unittest.TestCase):
             raise TimeoutError("offline")
         with self.assertRaises(TimeoutError):
             identity.read_hardware_identity("192.168.1.8", offline)
+
+
+    def test_confirm_new_interface_preserves_uuid(self):
+        with tempfile.TemporaryDirectory() as directory:
+            registry = identity.PrinterRegistry(directory)
+            old = ["mac:00:11:22:33:44:55", "storage:1234"]
+            new = ["mac:00:11:22:33:44:56", "storage:1234"]
+            key = registry.resolve(old, register=True)["printer_id"]
+            self.assertEqual(registry.resolve(new, register=True)["status"], "confirmation_required")
+            registry.confirm_identity(key, new)
+            reopened = identity.PrinterRegistry(directory)
+            self.assertEqual(reopened.resolve(new)["printer_id"], key)
+            self.assertEqual(reopened.resolve(old)["printer_id"], key)
+            self.assertEqual(len(reopened.read()), 1)
+
+    def test_confirm_conflict_preserves_both_records(self):
+        with tempfile.TemporaryDirectory() as directory:
+            registry = identity.PrinterRegistry(directory)
+            a = registry.resolve(["mac:00:11:22:33:44:55"], register=True)["printer_id"]
+            registry.resolve(["mac:00:11:22:33:44:56"], register=True)
+            before = Path(registry.path).read_bytes()
+            with self.assertRaises(ValueError):
+                registry.confirm_identity(a, ["mac:00:11:22:33:44:56"])
+            self.assertEqual(Path(registry.path).read_bytes(), before)
