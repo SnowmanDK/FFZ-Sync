@@ -18,8 +18,8 @@ jobs:
   python-regressions:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
       - name: Python syntax checks
@@ -33,7 +33,7 @@ jobs:
           git archive --format=zip --prefix=FFZ_Sync_1.5.0-beta.23-diag.23/ -o dist/FFZ_Sync_1.5.0-beta.23-diag.23_Experimental_Source.zip HEAD
           ls -l dist
           python -c "import zipfile; from pathlib import Path; files=list(Path('dist').glob('*.whl'))+list(Path('dist').glob('*.zip')); assert len(files)==2; assert all(zipfile.ZipFile(p).testzip() is None for p in files)"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: FFZ-Sync-diag23
           path: dist/*
