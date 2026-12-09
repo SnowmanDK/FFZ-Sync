@@ -9,6 +9,6 @@ setup(
     license="GPL-3.0-only",
     packages=find_packages(),
     include_package_data=True,
-    package_data={"FFZSync": ["config.json", "ui.html"]},
+    package_data={"FFZSync": ["config.json", "ui.html", "maintenance_profiles/*.json"]},
     python_requires=">=3.8"
 )
