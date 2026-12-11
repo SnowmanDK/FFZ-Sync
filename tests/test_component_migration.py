@@ -212,3 +212,23 @@ class ComponentMigrationTests(unittest.TestCase):
         self.assertEqual(updated["components"]["e1"]["hours"], 1235)
         self.assertEqual(components.record_component_job(
             updated, self.pid, "extruder", "job2", 3605, 7205, {"S1": 1}), updated)
+
+
+    def test_nozzle_accounting_normalization_and_replay(self):
+        self.nozzles["history_checkpoints"] = {"legacy": {
+            "last_processed_end_time": 3610, "last_processed_job_id": "job1"}}
+        self.nozzles["usage_jobs"] = [{"job_key": "legacy:job3", "estimated_hours": 1}]
+        normalized = migration.normalize_nozzle_accounting(self.nozzles, "legacy", self.pid)
+        self.assertIn("legacy", self.nozzles["history_checkpoints"])
+        self.assertEqual(normalized["usage_jobs"][0]["job_key"], self.pid + ":job3")
+        data = migration.import_legacy_components(components.empty_registry(), self.pid,
+            normalized, self.extruders, confirmed=True)
+        for job, start, end in (("job1", 10, 3610), ("job3", 7210, 10810)):
+            self.assertEqual(components.record_component_job(
+                data, self.pid, "nozzle", job, start, end, {"S1": 1}), data)
+        updated = components.record_component_job(
+            data, self.pid, "nozzle", "job2", 3610, 7210, {"S1": 1})
+        self.assertEqual(updated["components"]["n1"]["hours"], 43)
+        self.nozzles["usage_jobs"].append({"job_key": "other:job4"})
+        with self.assertRaises(ValueError):
+            migration.normalize_nozzle_accounting(self.nozzles, "legacy", self.pid)
