@@ -181,3 +181,45 @@ class PrinterIdentityTests(unittest.TestCase):
         self.assertEqual(identity.migration_recovery_action({"uuid": {"hours": 101}}, snapshots), "conflict")
         changes["extruders"]["after"]["uuid"]["hours"] = 0
         self.assertEqual(snapshots["after"]["uuid"]["hours"], 100)
+
+
+    def test_persistent_migration_resumes_after_partial_write(self):
+        with tempfile.TemporaryDirectory() as directory:
+            records = {"uuid": {}}
+            changes = {"extruders": {"before": {"old": 100}, "after": {"uuid": 100}},
+                       "nozzles": {"before": {"old": 50}, "after": {"uuid": 50}}}
+            journal = identity.prepare_migration_journal(records, "uuid", "old", changes, confirmed=True)
+            store = identity.MigrationJournal(directory)
+            store.prepare(journal)
+            state = {"extruders": {"old": 100}, "nozzles": {"old": 50}, "printer_registry": records}
+            readers = {key: lambda key=key: state[key] for key in state}
+            writes = []
+            def write(key, value):
+                writes.append(key)
+                state[key] = value
+            writers = {key: lambda value, key=key: write(key, value) for key in state}
+            def interrupted(value):
+                raise OSError("simulated interruption")
+            with self.assertRaises(OSError):
+                store.recover(readers, dict(writers, nozzles=interrupted))
+            self.assertEqual(state["extruders"], {"uuid": 100})
+            self.assertEqual(state["printer_registry"], records)
+            self.assertIsNotNone(store.read())
+            reopened = identity.MigrationJournal(directory)
+            self.assertEqual(reopened.recover(readers, writers), "completed")
+            self.assertEqual(writes.count("extruders"), 1)
+            self.assertEqual(state["nozzles"], {"uuid": 50})
+            self.assertEqual(state["printer_registry"]["uuid"]["migrated_legacy_keys"], ["old"])
+            self.assertIsNone(reopened.read())
+
+    def test_persistent_migration_conflict_blocks_all_writes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            records = {"uuid": {}}
+            changes = {"extruders": {"before": {"old": 100}, "after": {"uuid": 100}},
+                       "nozzles": {"before": {"old": 50}, "after": {"uuid": 50}}}
+            store = identity.MigrationJournal(directory)
+            store.prepare(identity.prepare_migration_journal(records, "uuid", "old", changes, confirmed=True))
+            readers = {"extruders": lambda: {"old": 100}, "nozzles": lambda: {"old": 51},
+                       "printer_registry": lambda: records}
+            self.assertEqual(store.recover(readers, {}), "conflict")
+            self.assertIsNotNone(store.read())
