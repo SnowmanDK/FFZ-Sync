@@ -106,3 +106,28 @@ def import_from_readers(coordinator, printer_id, legacy_key, *, confirmed=False)
         return prepare_component_import(
             coordinator, printer_id, legacy_key, nozzles,
             extruders.get(legacy_key, {}), confirmed=True)
+
+
+def legacy_extruder_view(registry, printer_id):
+    """Project global components into the existing extruder manager schema.
+
+    Return detached data; callers must not persist this as a second inventory.
+    """
+    accounting = registry.get("legacy_accounting", {}).get(printer_id)
+    if accounting is None:
+        return None
+    data = copy.deepcopy(accounting["extruders"])
+    positions = registry["assignments"].get(printer_id, {})
+    assignments = {position.split(":", 1)[1]: cid
+                   for position, cid in positions.items()
+                   if position.startswith("extruder:")}
+    history = [{"slot": event["position"].split(":", 1)[1],
+                "id": event["component_id"], "time": event["time"]}
+               for event in registry["assignment_history"]
+               if event["printer_id"] == printer_id
+               and event["position"].startswith("extruder:")]
+    ids = set(assignments.values()) | {event["id"] for event in history}
+    data.update(assignments=assignments, assignment_history=history,
+                extruders=[copy.deepcopy(item) for cid, item in registry["components"].items()
+                           if cid in ids and item["kind"] == "extruder"])
+    return data
