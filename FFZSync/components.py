@@ -196,3 +196,30 @@ def record_component_job(data, printer_id, kind, job_id, start, end, hours_by_sl
             gear["baseline_hours"] += hours
     jobs[job_id] = {"start": start, "end": end, "hours_by_slot": copy.deepcopy(hours_by_slot)}
     return result
+
+
+def account_print_job(registry, printer_id, job_id, start, end, seconds_by_tool):
+    """Credit nozzle and extruder usage in a single persistent transaction.
+
+    The caller supplies verified physical identity and estimated tool durations.
+    Neither component kind is committed if the other fails validation.
+    """
+    if not isinstance(seconds_by_tool, dict):
+        raise ValueError("Invalid tool durations")
+    hours = {}
+    for tool, seconds in seconds_by_tool.items():
+        if type(tool) is not int or tool not in range(4):
+            raise ValueError("Invalid tool index")
+        if type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds < 0:
+            raise ValueError("Invalid tool duration")
+        hours["S" + str(tool + 1)] = seconds / 3600
+    if sum(seconds_by_tool.values()) > end - start + 1e-6:
+        raise ValueError("Tool durations exceed job duration")
+
+    def apply(data):
+        if not data.get("legacy_imports", {}).get(printer_id):
+            raise ValueError("Printer component migration required")
+        for kind in ("nozzle", "extruder"):
+            data = record_component_job(data, printer_id, kind, job_id, start, end, hours)
+        return data
+    return registry.update(apply)
