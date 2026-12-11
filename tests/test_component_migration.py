@@ -255,3 +255,29 @@ class ComponentMigrationTests(unittest.TestCase):
             self.assertEqual(identity.maintenance_identity(
                 printers, "192.0.2.1", lambda *_: {"system_info": {}},
                 registry, journal)["status"], "manual_required")
+
+
+    def test_atomic_print_accounting_and_retry(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            registry = components.ComponentRegistry(directory)
+            registry.write(self.migrate())
+            result = components.account_print_job(registry, self.pid, "new", 10, 3610, {0: 3600})
+            self.assertEqual(result["components"]["n1"]["hours"], 43)
+            self.assertEqual(result["components"]["e1"]["hours"], 1235)
+            self.assertEqual(components.account_print_job(
+                registry, self.pid, "new", 10, 3610, {0: 3600}), result)
+            with self.assertRaises(ValueError):
+                components.account_print_job(registry, self.pid, "invalid", 3610, 7210, {0: 3601})
+            self.assertEqual(registry.read(), result)
+
+    def test_atomic_print_accounting_rolls_back_both_kinds(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            registry = components.ComponentRegistry(directory)
+            data = self.migrate()
+            data = components.unmount_component(data, self.pid, "S1", "extruder", 20)
+            registry.write(data)
+            with self.assertRaises(ValueError):
+                components.account_print_job(registry, self.pid, "new", 20, 3620, {0: 3600})
+            self.assertEqual(registry.read(), data)
