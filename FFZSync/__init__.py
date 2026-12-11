@@ -797,10 +797,10 @@ def cleanup_checkpoints():
         return removed
 
 
-def _estimate_history_job(printer_ip, job, coverage=True):
+def _estimate_history_job(printer_ip, job, coverage=True, *, printer_id=None):
     """Use one G-code estimation path for physical nozzles and extruders."""
     partial = job["status"] != "completed"
-    observation = interrupted_checkpoint(printer_ip, job) if partial else None
+    observation = interrupted_checkpoint(printer_id if printer_id is not None else printer_ip, job) if partial else None
     if partial and (not coverage or not observation or job.get("filament_used") == 0):
         return {}
     if not coverage:
