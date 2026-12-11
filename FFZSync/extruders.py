@@ -142,7 +142,8 @@ class ExtruderRegistry:
         self.activity = {}
         self.scan_status = {}
 
-    def read(self):
+    def read_raw(self):
+        """Read validated snapshots without triggering maintenance migrations."""
         try:
             with open(os.path.join(self.directory, "extruder_registry.json"), encoding="utf-8") as file:
                 data = json.load(file)
@@ -150,7 +151,10 @@ class ExtruderRegistry:
             return {}
         if not isinstance(data, dict) or data.get("schema_version") != 1 or not isinstance(data.get("printers"), dict):
             raise ValueError("Invalid extruder registry")
-        printers = data["printers"]
+        return data["printers"]
+
+    def read(self):
+        printers = self.read_raw()
         migrated = False
         for printer_data in printers.values():
             for component in printer_data.get("extruders", []):
