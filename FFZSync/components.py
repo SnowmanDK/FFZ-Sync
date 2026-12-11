@@ -149,6 +149,19 @@ def record_component_job(data, printer_id, kind, job_id, start, end, hours_by_sl
     # Imported extruder checkpoints cover every job through the recorded cutoff.
     # Do not credit those jobs again, even if the global ledger starts empty.
     legacy = data.get("legacy_accounting", {}).get(printer_id, {})
+    if kind == "nozzle":
+        snapshot = legacy.get("nozzles", {})
+        checkpoint = snapshot.get("history_checkpoints", {}).get(printer_id)
+        if checkpoint is not None:
+            cutoff = checkpoint["last_processed_end_time"]
+            last_id = checkpoint["last_processed_job_id"]
+            if type(cutoff) not in (int, float) or not math.isfinite(cutoff) or not isinstance(last_id, str):
+                raise ValueError("Invalid imported nozzle checkpoint")
+            if (end, job_id) <= (cutoff, last_id):
+                return copy.deepcopy(data)
+        if any(job.get("job_key") == printer_id + ":" + job_id
+               for job in snapshot.get("usage_jobs", [])):
+            return copy.deepcopy(data)
     if kind == "extruder":
         checkpoint = legacy.get("extruders", {}).get("checkpoint")
         if checkpoint is not None:
