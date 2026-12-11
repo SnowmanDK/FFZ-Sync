@@ -299,14 +299,18 @@ def _append_progress_diagnostic(printer_ip, snapshot):
                     last_signature=signature)
 
 
-def capture_print_progress_checkpoint(printer_ip):
+def capture_print_progress_checkpoint(printer_ip, *, printer_id=None, verify_identity=None):
     """Persist progress snapshots for provisional and interrupted-job estimates.
 
     Snapshots persist independently of the nozzle registry, so an Orca shutdown
     or printer outage cannot accidentally alter permanent usage counters.
     The last printing snapshot is retained when the printer returns to standby.
     """
-    _require_legacy_maintenance_writable()
+    if printer_id is None:
+        _require_legacy_maintenance_writable()
+    elif verify_identity is None or not verify_identity():
+        raise ValueError("Unverified progress identity")
+    key = printer_id if printer_id is not None else printer_ip
     base = "http://" + printer_ip + ":7125"
     query = "/printer/objects/query?virtual_sdcard&print_stats"
     request = urllib.request.Request(base + query, headers={"User-Agent": "FFZ Sync"})
@@ -315,9 +319,9 @@ def capture_print_progress_checkpoint(printer_ip):
     sd = status.get("virtual_sdcard", {})
     stats = status.get("print_stats", {})
     if stats.get("state") == "paused":
-        return _checkpoint_sessions.get(printer_ip, {}).get("filename") == stats.get("filename")
+        return _checkpoint_sessions.get(key, {}).get("filename") == stats.get("filename")
     if stats.get("state") != "printing" or sd.get("is_active") is not True:
-        _checkpoint_sessions.pop(printer_ip, None)
+        _checkpoint_sessions.pop(key, None)
         return False
     filename = stats.get("filename")
     position = sd.get("file_position")
@@ -338,6 +342,8 @@ def capture_print_progress_checkpoint(printer_ip):
         "captured_at": time.time(),
         "note": "Diagnostic only; file_position is not proven to equal executed motion"
     }
+    if printer_id is not None and not verify_identity():
+        raise ValueError("Printer identity changed during progress capture")
     with _progress_lock:
         try:
             with open(PRINT_PROGRESS_PATH, "r", encoding="utf-8") as fh:
@@ -346,7 +352,7 @@ def capture_print_progress_checkpoint(printer_ip):
                 document = {}
         except (OSError, ValueError):
             document = {}
-        document[printer_ip] = snapshot
+        document[key] = snapshot
         os.makedirs(USER_CONFIG_DIR, exist_ok=True)
         with open(PRINT_PROGRESS_PENDING_PATH, "w", encoding="utf-8") as fh:
             json.dump(document, fh, ensure_ascii=False, indent=2)
@@ -354,7 +360,7 @@ def capture_print_progress_checkpoint(printer_ip):
             os.fsync(fh.fileno())
         os.replace(PRINT_PROGRESS_PENDING_PATH, PRINT_PROGRESS_PATH)
         try:
-            _append_progress_diagnostic(printer_ip, snapshot)
+            _append_progress_diagnostic(key, snapshot)
         except Exception as exc:
             # Diagnostics must never interrupt existing checkpoint or nozzle logic.
             kind = type(exc).__name__
@@ -363,6 +369,8 @@ def capture_print_progress_checkpoint(printer_ip):
             _append_progress_diagnostic._last_error = kind
         else:
             _append_progress_diagnostic._last_error = None
+    if printer_id is not None:
+        return True  # UUID live estimates are integrated separately.
     try:
         capture_live_nozzle_estimate(printer_ip, snapshot)
         cached = _live_estimate_cache.get(printer_ip)
