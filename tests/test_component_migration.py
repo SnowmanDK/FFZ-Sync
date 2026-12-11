@@ -200,3 +200,15 @@ class ComponentMigrationTests(unittest.TestCase):
         self.assertEqual(new["assignments"], {"S2": "e1"})
         self.assertEqual(old["extruders"][0]["id"], new["extruders"][0]["id"])
         self.assertEqual(new["extruders"][0]["hours"], 1234)
+
+
+    def test_imported_extruder_checkpoint_prevents_replay(self):
+        self.extruders["checkpoint"] = [3605, "job1"]
+        data = self.migrate()
+        self.assertEqual(components.record_component_job(
+            data, self.pid, "extruder", "job1", 5, 3605, {"S1": 1}), data)
+        updated = components.record_component_job(
+            data, self.pid, "extruder", "job2", 3605, 7205, {"S1": 1})
+        self.assertEqual(updated["components"]["e1"]["hours"], 1235)
+        self.assertEqual(components.record_component_job(
+            updated, self.pid, "extruder", "job2", 3605, 7205, {"S1": 1}), updated)
