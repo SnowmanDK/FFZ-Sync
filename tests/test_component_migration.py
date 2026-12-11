@@ -59,3 +59,44 @@ class ComponentMigrationTests(unittest.TestCase):
         self.nozzles["assignment_history"] = []
         with self.assertRaises(ValueError):
             self.migrate()
+
+
+    def test_accounting_snapshots_preserved(self):
+        self.nozzles["history_checkpoints"] = {"legacy": {"job_id": "0000A4"}}
+        self.nozzles["usage_jobs"] = [{"job_key": "legacy:0000A4"}]
+        self.extruders["checkpoint"] = [42, "0000A4"]
+        self.extruders["reference"] = {"time": 5, "total_hours": 1234}
+        self.extruders["activity"] = {"hours_per_day": 6}
+        result = self.migrate()
+        accounting = result["legacy_accounting"][self.pid]
+        for kind, source in (("nozzles", self.nozzles), ("extruders", self.extruders)):
+            for key, value in accounting[kind].items():
+                self.assertEqual(value, source[key])
+        self.assertEqual(accounting["extruders"]["checkpoint"], [42, "0000A4"])
+        self.extruders["checkpoint"][0] = 99
+        self.assertEqual(accounting["extruders"]["checkpoint"], [42, "0000A4"])
+
+    def test_journaled_import(self):
+        import tempfile
+        identity = load("printer_identity")
+        with tempfile.TemporaryDirectory() as directory:
+            printers = identity.PrinterRegistry(directory)
+            pid = printers.resolve(["cpu:test"], register=True)["printer_id"]
+            registry = components.ComponentRegistry(directory)
+            journal = identity.MigrationJournal(directory)
+            coordinator = identity.MigrationCoordinator(
+                journal, [printers.lock, registry.lock],
+                {"printer_registry": printers.read, "components": registry.read},
+                {"printer_registry": printers._write, "components": registry.write})
+            self.assertEqual(migration.prepare_component_import(
+                coordinator, pid, "legacy", self.nozzles, self.extruders),
+                "confirmation_required")
+            self.assertEqual(registry.read(), components.empty_registry())
+            self.assertEqual(migration.prepare_component_import(
+                coordinator, pid, "legacy", self.nozzles, self.extruders,
+                confirmed=True), "completed")
+            self.assertEqual(registry.read()["components"]["n1"]["hours"], 42)
+            self.assertIsNone(journal.read())
+            self.assertEqual(migration.prepare_component_import(
+                coordinator, pid, "legacy", self.nozzles, self.extruders,
+                confirmed=True), "already_migrated")
