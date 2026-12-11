@@ -81,10 +81,11 @@ def prepare_component_import(coordinator, printer_id, legacy_key, nozzles, extru
     Source snapshots are supplied by the caller under the coordinator locks.
     Legacy files remain intact until the runtime cutover is implemented.
     """
+    normalized = normalize_nozzle_accounting(nozzles, legacy_key, printer_id)
     return coordinator.migrate(
         printer_id, legacy_key,
         {"components": lambda registry: import_legacy_components(
-            registry, printer_id, nozzles, extruders, confirmed=confirmed)},
+            registry, printer_id, normalized, extruders, confirmed=confirmed)},
         confirmed=confirmed)
 
 
@@ -153,3 +154,22 @@ def legacy_nozzle_view(registry, printer_id):
         nozzles=[copy.deepcopy(item) for item in registry["components"].values()
                  if item["kind"] == "nozzle"])
     return data
+
+
+def normalize_nozzle_accounting(source, legacy_key, printer_id):
+    """Translate only explicitly confirmed legacy ownership into UUID keys."""
+    result = copy.deepcopy(source)
+    checkpoints = result.get("history_checkpoints", {})
+    if any(key not in (legacy_key, printer_id) for key in checkpoints):
+        raise ValueError("Mixed nozzle checkpoint ownership requires review")
+    if legacy_key != printer_id and legacy_key in checkpoints:
+        if printer_id in checkpoints:
+            raise ValueError("Conflicting nozzle checkpoints")
+        checkpoints[printer_id] = checkpoints.pop(legacy_key)
+    for job in result.get("usage_jobs", []):
+        key = job.get("job_key", "")
+        if key.startswith(legacy_key + ":"):
+            job["job_key"] = printer_id + key[len(legacy_key):]
+        elif not key.startswith(printer_id + ":"):
+            raise ValueError("Mixed nozzle job ownership requires review")
+    return result
