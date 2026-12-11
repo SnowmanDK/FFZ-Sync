@@ -124,3 +124,48 @@ class ComponentMigrationTests(unittest.TestCase):
         gear = updated["components"]["e1"]["tasks"]["feed_gear"]
         self.assertEqual(gear["baseline_hours"], 1001)
         self.assertEqual(updated["components"]["e1"]["hours"], 1235)
+
+
+    def test_interrupted_import_recovers_without_duplicate_components(self):
+        import tempfile
+        identity = load("printer_identity")
+        with tempfile.TemporaryDirectory() as directory:
+            printers = identity.PrinterRegistry(directory)
+            pid = printers.resolve(["cpu:test"], register=True)["printer_id"]
+            registry = components.ComponentRegistry(directory)
+            journal = identity.MigrationJournal(directory)
+            def interrupted_write(records):
+                raise OSError("simulated interruption before ownership marker")
+            readers = {"printer_registry": printers.read, "components": registry.read}
+            writers = {"printer_registry": interrupted_write, "components": registry.write}
+            coordinator = identity.MigrationCoordinator(
+                journal, [printers.lock, registry.lock], readers, writers)
+            with self.assertRaises(OSError):
+                migration.prepare_component_import(
+                    coordinator, pid, "legacy", self.nozzles, self.extruders, confirmed=True)
+            self.assertIsNotNone(journal.read())
+            imported = registry.read()
+            self.assertEqual(len(imported["components"]), 2)
+            writers["printer_registry"] = printers._write
+            self.assertEqual(coordinator.recover(), "completed")
+            self.assertEqual(registry.read(), imported)
+            self.assertIsNone(journal.read())
+            self.assertEqual(coordinator.recover(), "no_pending_migration")
+
+    def test_mixed_legacy_ownership_refused(self):
+        import tempfile
+        identity = load("printer_identity")
+        with tempfile.TemporaryDirectory() as directory:
+            printers = identity.PrinterRegistry(directory)
+            pid = printers.resolve(["cpu:test"], register=True)["printer_id"]
+            registry = components.ComponentRegistry(directory)
+            self.nozzles["assignment_history"][0]["printer_ip"] = "other"
+            coordinator = identity.MigrationCoordinator(
+                identity.MigrationJournal(directory), [printers.lock, registry.lock],
+                {"printer_registry": printers.read, "components": registry.read,
+                 "nozzles": lambda: self.nozzles, "extruders": lambda: {"legacy": self.extruders}},
+                {"printer_registry": printers._write, "components": registry.write})
+            with self.assertRaises(ValueError):
+                migration.import_from_readers(coordinator, pid, "legacy", confirmed=True)
+            self.assertEqual(registry.read(), components.empty_registry())
+            self.assertIsNone(coordinator.journal.read())
