@@ -1,0 +1,68 @@
+"""Pure legacy component import. Ownership must be explicitly confirmed."""
+import copy
+import math
+import uuid
+
+
+def import_legacy_components(registry, printer_id, nozzles, extruders, *, confirmed=False):
+    """Import a confirmed printer snapshot without mutating either source.
+
+    Legacy accounting metadata remains in the source registries until the
+    journaled runtime cutover. No network address is used as identity.
+    """
+    if not confirmed:
+        raise ValueError("Legacy ownership confirmation required")
+    if str(uuid.UUID(printer_id)) != printer_id:
+        raise ValueError("Canonical printer UUID required")
+    result = copy.deepcopy(registry)
+    if printer_id in result.get("legacy_imports", {}):
+        raise ValueError("Legacy components already imported")
+    positions = result["assignments"].setdefault(printer_id, {})
+    events = []
+    for kind, source, collection, id_field in (
+            ("nozzle", nozzles, "nozzles", "nozzle_id"),
+            ("extruder", extruders, "extruders", "id")):
+        ids = set()
+        for original in source.get(collection, []):
+            cid = original["id"]
+            hours = original["hours"]
+            if not isinstance(cid, str) or not cid or cid in result["components"]:
+                raise ValueError("Duplicate or invalid component ID")
+            if type(hours) not in (int, float) or not math.isfinite(hours) or hours < 0:
+                raise ValueError("Invalid component lifetime")
+            item = copy.deepcopy(original)
+            item.update(kind=kind, status="retired" if item.get("archived") else "in_stock")
+            item.setdefault("tasks", {})
+            result["components"][cid] = item
+            ids.add(cid)
+        mounted = set()
+        for slot, cid in source.get("assignments", {}).items():
+            if cid is None:
+                continue
+            position = kind + ":" + slot
+            if (slot not in ("S1", "S2", "S3", "S4") or cid not in ids
+                    or cid in mounted or position in positions
+                    or result["components"][cid]["status"] != "in_stock"):
+                raise ValueError("Invalid legacy mounting")
+            positions[position] = cid
+            mounted.add(cid)
+            result["components"][cid]["status"] = "mounted"
+        latest = {}
+        for event in source.get("assignment_history", []):
+            slot, cid, stamp = event["slot"], event[id_field], event["time"]
+            if (slot not in ("S1", "S2", "S3", "S4")
+                    or (cid is not None and cid not in ids)
+                    or type(stamp) not in (int, float) or not math.isfinite(stamp)):
+                raise ValueError("Invalid legacy mounting history")
+            if slot in latest and stamp < latest[slot][0]:
+                raise ValueError("Unordered legacy mounting history")
+            latest[slot] = (stamp, cid)
+            events.append(dict(printer_id=printer_id, position=kind + ":" + slot,
+                               component_id=cid, time=stamp))
+        for slot in set(latest) | set(source.get("assignments", {})):
+            if latest.get(slot, (None, None))[1] != source.get("assignments", {}).get(slot):
+                raise ValueError("Legacy mounting history does not match current assignment")
+    result["assignment_history"].extend(events)
+    result["assignment_history"].sort(key=lambda event: event["time"])
+    result.setdefault("legacy_imports", {})[printer_id] = True
+    return result
