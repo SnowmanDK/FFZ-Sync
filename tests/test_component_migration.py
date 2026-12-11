@@ -169,3 +169,34 @@ class ComponentMigrationTests(unittest.TestCase):
                 migration.import_from_readers(coordinator, pid, "legacy", confirmed=True)
             self.assertEqual(registry.read(), components.empty_registry())
             self.assertIsNone(coordinator.journal.read())
+
+
+    def test_detached_component_views_preserve_history(self):
+        data = self.migrate()
+        before = copy.deepcopy(data)
+        for kind, view, cid in (
+            ("nozzles", migration.legacy_nozzle_view, "n1"),
+            ("extruders", migration.legacy_extruder_view, "e1"),
+        ):
+            projected = view(data, self.pid)
+            self.assertEqual(projected["assignments"], {"S1": cid})
+            self.assertEqual(projected[kind][0]["hours"], data["components"][cid]["hours"])
+            self.assertEqual(len(projected["assignment_history"]), 1)
+            projected[kind][0]["hours"] = 0
+            projected["assignments"].clear()
+            projected["assignment_history"].clear()
+            self.assertIsNone(view(data, str(uuid.uuid4())))
+        self.assertEqual(data, before)
+
+    def test_views_follow_transferred_component(self):
+        data = self.migrate()
+        other = str(uuid.uuid4())
+        data["legacy_accounting"][other] = {"nozzles": {}, "extruders": {}}
+        data = components.unmount_component(data, self.pid, "S1", "extruder", 20)
+        data = components.assign_component(data, "e1", other, "S2", "extruder", 21)
+        old = migration.legacy_extruder_view(data, self.pid)
+        new = migration.legacy_extruder_view(data, other)
+        self.assertEqual(old["assignments"], {})
+        self.assertEqual(new["assignments"], {"S2": "e1"})
+        self.assertEqual(old["extruders"][0]["id"], new["extruders"][0]["id"])
+        self.assertEqual(new["extruders"][0]["hours"], 1234)
