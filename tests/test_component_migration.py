@@ -232,3 +232,26 @@ class ComponentMigrationTests(unittest.TestCase):
         self.nozzles["usage_jobs"].append({"job_key": "other:job4"})
         with self.assertRaises(ValueError):
             migration.normalize_nozzle_accounting(self.nozzles, "legacy", self.pid)
+
+
+    def test_maintenance_gate_requires_hardware_and_migration(self):
+        import tempfile
+        identity = load("printer_identity")
+        with tempfile.TemporaryDirectory() as directory:
+            printers = identity.PrinterRegistry(directory)
+            registry = components.ComponentRegistry(directory)
+            journal = identity.MigrationJournal(directory)
+            def request(address, endpoint):
+                self.assertEqual(endpoint, "/machine/system_info")
+                return {"system_info": {"cpu_info": {"serial_number": "test"}}}
+            def gate(address):
+                return identity.maintenance_identity(printers, address, request, registry, journal)
+            self.assertEqual(gate("192.0.2.1")["status"], "unregistered")
+            pid = printers.resolve(["cpu:test"], register=True)["printer_id"]
+            self.assertEqual(gate("192.0.2.1")["status"], "migration_required")
+            registry.write(self.migrate(pid=pid))
+            for address in ("192.0.2.1", "192.0.2.2"):
+                self.assertEqual(gate(address), {"status": "ready", "printer_id": pid})
+            self.assertEqual(identity.maintenance_identity(
+                printers, "192.0.2.1", lambda *_: {"system_info": {}},
+                registry, journal)["status"], "manual_required")
