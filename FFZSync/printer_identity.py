@@ -309,3 +309,29 @@ class MigrationCoordinator:
             prepared = prepare_migration_journal(records, printer_id, legacy_key, changes, confirmed)
             self.journal.prepare(prepared)
             return self.journal.recover(self.readers, self.writers)
+
+
+def migrate_nozzle_history(data, legacy_key, printer_id):
+    """Convert explicitly attributed job references without changing component totals.
+
+    Global legacy assignments are deliberately excluded: their ownership
+    must be confirmed separately before migration can be activated.
+    """
+    result = migrate_keyed_records(data, legacy_key, printer_id, ("history_checkpoints",))
+    jobs = result.get("usage_jobs", [])
+    if not isinstance(jobs, list):
+        raise ValueError("Invalid nozzle usage history")
+    prefix = legacy_key + ":"
+    destination = printer_id + ":"
+    existing = {job["job_key"] for job in jobs}
+    if len(existing) != len(jobs):
+        raise ValueError("Duplicate nozzle job references")
+    for job in jobs:
+        key = job["job_key"]
+        if key.startswith(prefix):
+            target = destination + key[len(prefix):]
+            if target in existing:
+                raise ValueError("Destination nozzle job already exists")
+            job["job_key"] = target
+            existing.add(target)
+    return result
