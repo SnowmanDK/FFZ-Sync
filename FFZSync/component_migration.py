@@ -64,6 +64,12 @@ def import_legacy_components(registry, printer_id, nozzles, extruders, *, confir
                 raise ValueError("Legacy mounting history does not match current assignment")
     result["assignment_history"].extend(events)
     result["assignment_history"].sort(key=lambda event: event["time"])
+    # Preserve accounting state without interpreting legacy network keys.
+    result.setdefault("legacy_accounting", {})[printer_id] = {
+        "nozzles": {key: copy.deepcopy(value) for key, value in nozzles.items()
+                    if key not in ("nozzles", "assignments", "assignment_history")},
+        "extruders": {key: copy.deepcopy(value) for key, value in extruders.items()
+                      if key not in ("extruders", "assignments", "assignment_history")}}
     result.setdefault("legacy_imports", {})[printer_id] = True
     return result
 
