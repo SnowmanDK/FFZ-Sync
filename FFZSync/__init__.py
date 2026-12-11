@@ -23,8 +23,8 @@ import hashlib
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from .extruders import ExtruderRegistry, number as valid_extruder_number
-from .printer_identity import PrinterRegistry, MigrationJournal, MigrationCoordinator
-from .components import ComponentRegistry
+from .printer_identity import PrinterRegistry, MigrationJournal, MigrationCoordinator, maintenance_identity
+from .components import ComponentRegistry, scan_global_history
 
 PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
 # Stable, version-independent settings location outside the installed plugin folder.
@@ -832,6 +832,36 @@ def _live_extruder_tools(printer_ip, tools):
     assignments = _extruders.assignments_for_job(data, start, time.time())
     return {component_id: tools[slot]["estimated_hours"]
             for slot, component_id in assignments.items() if component_id and slot in tools}
+
+
+def _maintenance_moonraker_request(address, endpoint):
+    request = urllib.request.Request(
+        "http://" + address + ":7125" + endpoint,
+        headers={"User-Agent": "FFZ Sync"})
+    with urllib.request.urlopen(request, timeout=4) as response:
+        return json.load(response)
+
+
+def _scan_migrated_component_history(address):
+    """Use only fresh hardware identity for global accounting."""
+    def resolve():
+        return maintenance_identity(_printer_registry, address,
+                                    _maintenance_moonraker_request,
+                                    _component_registry, MigrationJournal(USER_CONFIG_DIR))
+    decision = resolve()
+    if decision["status"] != "ready":
+        raise ValueError("Maintenance identity: " + decision["status"])
+    pid = decision["printer_id"]
+    def verify():
+        current = resolve()
+        return current.get("status") == "ready" and current.get("printer_id") == pid
+    jobs = _maintenance_moonraker_request(address, "/server/history/list?limit=50")["result"]["jobs"]
+    def estimate(job):
+        result = _estimate_history_job(address, job, printer_id=pid)
+        return None if result is None else {tool: value[0] for tool, value in result.items()}
+    if not verify():
+        raise ValueError("Printer identity changed during history retrieval")
+    return scan_global_history(_component_registry, pid, jobs, estimate, verify)
 
 
 def update_nozzle_usage_from_history(printer_ip):
