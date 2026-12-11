@@ -100,3 +100,27 @@ class ComponentMigrationTests(unittest.TestCase):
             self.assertEqual(migration.prepare_component_import(
                 coordinator, pid, "legacy", self.nozzles, self.extruders,
                 confirmed=True), "already_migrated")
+
+
+    def test_historical_job_after_transfer(self):
+        data = self.migrate()
+        other = str(uuid.uuid4())
+        data = components.unmount_component(data, self.pid, "S1", "nozzle", 4000)
+        data = components.assign_component(data, "n1", other, "S2", "nozzle", 4001)
+        updated = components.record_component_job(data, self.pid, "nozzle", "job1", 10, 3610, {"S1": 1})
+        self.assertEqual(updated["components"]["n1"]["hours"], 43)
+        self.assertEqual(data["components"]["n1"]["hours"], 42)
+        self.assertEqual(components.record_component_job(updated, self.pid, "nozzle", "job1", 10, 3610, {"S1": 1}), updated)
+        with self.assertRaises(ValueError):
+            components.record_component_job(updated, self.pid, "nozzle", "job1", 10, 3610, {"S1": .5})
+        with self.assertRaises(ValueError):
+            components.record_component_job(updated, self.pid, "nozzle", "job2", 3900, 4100, {"S1": .01})
+
+    def test_delayed_extruder_accounting_preserves_service_baseline(self):
+        self.extruders["extruders"][0]["tasks"]["feed_gear"].update(
+            baseline_time=4000, baseline_hours=1000)
+        data = self.migrate()
+        updated = components.record_component_job(data, self.pid, "extruder", "job1", 5, 3605, {"S1": 1})
+        gear = updated["components"]["e1"]["tasks"]["feed_gear"]
+        self.assertEqual(gear["baseline_hours"], 1001)
+        self.assertEqual(updated["components"]["e1"]["hours"], 1235)
