@@ -146,6 +146,18 @@ def record_component_job(data, printer_id, kind, job_id, start, end, hours_by_sl
         raise ValueError("Invalid job times")
     if printer_id not in data["assignments"]:
         raise ValueError("Unknown printer assignments")
+    # Imported extruder checkpoints cover every job through the recorded cutoff.
+    # Do not credit those jobs again, even if the global ledger starts empty.
+    legacy = data.get("legacy_accounting", {}).get(printer_id, {})
+    if kind == "extruder":
+        checkpoint = legacy.get("extruders", {}).get("checkpoint")
+        if checkpoint is not None:
+            if (not isinstance(checkpoint, (list, tuple)) or len(checkpoint) != 2
+                    or type(checkpoint[0]) not in (int, float)
+                    or not math.isfinite(checkpoint[0]) or not isinstance(checkpoint[1], str)):
+                raise ValueError("Invalid imported extruder checkpoint")
+            if (end, job_id) <= tuple(checkpoint):
+                return copy.deepcopy(data)
     result = copy.deepcopy(data)
     jobs = result.setdefault("accounted_jobs", {}).setdefault(printer_id, {}).setdefault(kind, {})
     if job_id in jobs:
@@ -167,7 +179,7 @@ def record_component_job(data, printer_id, kind, job_id, start, end, hours_by_sl
         item = result["components"][cid]
         item["hours"] += hours
         gear = item.get("tasks", {}).get("feed_gear")
-        if kind == "extruder" and gear and end <= gear["baseline_time"]:
+        if kind == "extruder" and gear and end <= gear.get("baseline_time", 0):
             gear["baseline_hours"] += hours
     jobs[job_id] = {"start": start, "end": end, "hours_by_slot": copy.deepcopy(hours_by_slot)}
     return result
