@@ -175,16 +175,25 @@ def debug_event(level, event, **details):
 
 
 
-def read_nozzle_registry():
-    """Nozzle inventory is independent of Orca global config and filament settings."""
+def read_nozzle_registry_raw():
+    """Strict snapshot reader for migration; never treat corruption as empty."""
     try:
         with open(NOZZLE_REGISTRY_PATH, "r", encoding="utf-8") as fh:
             data = json.load(fh)
-        if isinstance(data, dict) and isinstance(data.get("nozzles"), list) and isinstance(data.get("assignments"), dict):
-            return data
+    except FileNotFoundError:
+        return {"schema_version": 1, "nozzles": [], "assignments": {}}
+    if not (isinstance(data, dict) and isinstance(data.get("nozzles"), list)
+            and isinstance(data.get("assignments"), dict)):
+        raise ValueError("Invalid nozzle registry")
+    return data
+
+
+def read_nozzle_registry():
+    """Preserve existing inventory display behavior outside migration."""
+    try:
+        return read_nozzle_registry_raw()
     except (OSError, ValueError):
-        pass
-    return {"schema_version": 1, "nozzles": [], "assignments": {}}
+        return {"schema_version": 1, "nozzles": [], "assignments": {}}
 
 
 def write_nozzle_registry(data):
