@@ -369,11 +369,12 @@ def capture_print_progress_checkpoint(printer_ip, *, printer_id=None, verify_ide
             _append_progress_diagnostic._last_error = kind
         else:
             _append_progress_diagnostic._last_error = None
-    if printer_id is not None:
-        return True  # UUID live estimates are integrated separately.
     try:
-        capture_live_nozzle_estimate(printer_ip, snapshot)
-        cached = _live_estimate_cache.get(printer_ip)
+        if printer_id is None:
+            capture_live_nozzle_estimate(printer_ip, snapshot)
+        else:
+            capture_live_nozzle_estimate(printer_ip, snapshot, printer_id=printer_id, verify_identity=verify_identity)
+        cached = _live_estimate_cache.get(key)
         if cached and cached.get("first_seen") == snapshot["captured_at"]:
             elapsed = snapshot["total_duration"]
             if valid_extruder_number(elapsed):
@@ -660,19 +661,22 @@ def estimate_gcode_prefix(raw, position, allow_empty=False):
     return estimate_multitool_extrusion(prefix.decode("utf-8", "replace"), allow_empty=allow_empty)
 
 
-def capture_live_nozzle_estimate(printer_ip, snapshot):
-    session = _checkpoint_sessions.get(printer_ip)
+def capture_live_nozzle_estimate(printer_ip, snapshot, *, printer_id=None, verify_identity=None):
+    key = printer_id if printer_id is not None else printer_ip
+    if printer_id is not None and (verify_identity is None or not verify_identity()):
+        raise ValueError("Unverified live estimate identity")
+    session = _checkpoint_sessions.get(key)
     if not session or session["filename"] != snapshot["filename"]:
         return
     sid = session["session"]
-    cached = _live_estimate_cache.get(printer_ip)
+    cached = _live_estimate_cache.get(key)
     if not cached or cached["session"] != sid:
         # Keep at most one bounded G-code cache, and download once per session.
         _live_estimate_cache.clear()
         cached = {"session": sid, "filename": snapshot["filename"],
                   "first_seen": snapshot["captured_at"], "raw": None,
                   "last_position": None, "last_attempt": -1e9}
-        _live_estimate_cache[printer_ip] = cached
+        _live_estimate_cache[key] = cached
     if cached["raw"] is None:
         if time.monotonic() - cached["last_attempt"] < 60:
             return
@@ -696,9 +700,17 @@ def capture_live_nozzle_estimate(printer_ip, snapshot):
         return
     # Recalculate from the beginning, never accumulate overlapping prefixes.
     estimate = estimate_gcode_prefix(cached["raw"], position)
-    with _nozzle_lock:
-        registry = read_nozzle_registry()
-        assignments = dict(registry.get("assignments", {}))
+    if printer_id is not None:
+        if not verify_identity():
+            _live_estimate_cache.pop(key, None)
+            raise ValueError("Printer identity changed during live estimate")
+        positions = _component_registry.read()["assignments"].get(printer_id, {})
+        assignments = {p.split(":", 1)[1]: cid for p, cid in positions.items()
+                       if p.startswith("nozzle:")}
+    else:
+        with _nozzle_lock:
+            registry = read_nozzle_registry()
+            assignments = dict(registry.get("assignments", {}))
     if "assignments" not in cached:
         cached["assignments"] = assignments
     if assignments != cached["assignments"]:
