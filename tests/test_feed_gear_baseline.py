@@ -96,5 +96,35 @@ class FeedGearBaselineTests(unittest.TestCase):
         self.assertAlmostEqual(component["hours"] - component["tasks"]["feed_gear"]["baseline_hours"], 9.05)
 
 
+    def test_address_change_preserves_uuid_accounting(self):
+        from unittest.mock import patch
+        import uuid
+        pid = str(uuid.uuid4())
+        component = self.registry.component("Extruder A", 69.05, 100)
+        data = self.save(component)
+        self.registry.write({pid: data})
+        jobs = [{"job_id": "1", "start_time": 101, "end_time": 200,
+                 "status": "completed", "print_duration": 60}]
+        with patch.object(MODULE, "history", return_value=jobs) as history:
+            self.registry.scan(pid, lambda address, job: {0: (60, 1)}, address="192.0.2.1")
+            self.registry.scan(pid, lambda address, job: {0: (60, 1)}, address="192.0.2.2")
+            self.assertEqual([call.args[0] for call in history.call_args_list],
+                             ["192.0.2.1", "192.0.2.2"])
+        records = self.registry.read()
+        self.assertEqual(set(records), {pid})
+        self.assertAlmostEqual(records[pid]["extruders"][0]["hours"], 69.05 + 60 / 3600)
+        self.assertEqual(records[pid]["checkpoint"], [200, "1"])
+
+    def test_prepare_uses_transport_not_uuid(self):
+        from unittest.mock import patch
+        import uuid
+        pid = str(uuid.uuid4())
+        with patch.object(MODULE, "moonraker", return_value={"job_totals": {"total_print_time": 3600}}) as api:
+            proposal = self.registry.prepare(pid, True, address="192.0.2.1")
+        api.assert_called_once_with("192.0.2.1", "/server/history/totals")
+        self.assertEqual(proposal["printer"], pid)
+        self.assertEqual(proposal["total_hours"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
