@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from pathlib import Path
 p=Path(__file__).resolve().parents[1]/'FFZSync/__init__.py'
 names={'estimate_multitool_extrusion','estimate_gcode_prefix','interrupted_checkpoint','cleanup_checkpoints'}
-ns=dict(_extruders=SimpleNamespace(retention_cutoffs=lambda: {}),math=math,re=re,json=json,hashlib=hashlib,os=os,time=time,_progress_lock=threading.RLock(),_nozzle_lock=threading.RLock(),_checkpoint_sessions={},_GCODE_PARAMS=re.compile(r'([XYZEFIJRP])\s*(-?(?:\d+(?:\.\d*)?|\.\d+))',re.I))
+ns=dict(_require_legacy_maintenance_writable=lambda:None,_extruders=SimpleNamespace(retention_cutoffs=lambda: {}),math=math,re=re,json=json,hashlib=hashlib,os=os,time=time,_progress_lock=threading.RLock(),_nozzle_lock=threading.RLock(),_checkpoint_sessions={},_GCODE_PARAMS=re.compile(r'([XYZEFIJRP])\s*(-?(?:\d+(?:\.\d*)?|\.\d+))',re.I))
 exec(compile(ast.Module(body=[n for n in ast.parse(p.read_text()).body if isinstance(n,ast.FunctionDef) and n.name in names],type_ignores=[]),str(p),'exec'),ns)
 class Diag8Tests(unittest.TestCase):
  def test_partial(self):
