@@ -66,3 +66,17 @@ def import_legacy_components(registry, printer_id, nozzles, extruders, *, confir
     result["assignment_history"].sort(key=lambda event: event["time"])
     result.setdefault("legacy_imports", {})[printer_id] = True
     return result
+
+
+def prepare_component_import(coordinator, printer_id, legacy_key, nozzles, extruders,
+                             *, confirmed=False):
+    """Journal the global import and ownership marker as one transaction.
+
+    Source snapshots are supplied by the caller under the coordinator locks.
+    Legacy files remain intact until the runtime cutover is implemented.
+    """
+    return coordinator.migrate(
+        printer_id, legacy_key,
+        {"components": lambda registry: import_legacy_components(
+            registry, printer_id, nozzles, extruders, confirmed=confirmed)},
+        confirmed=confirmed)
