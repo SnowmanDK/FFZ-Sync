@@ -23,6 +23,7 @@ import hashlib
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from .extruders import ExtruderRegistry, number as valid_extruder_number
+from .printer_identity import PrinterRegistry, MigrationJournal, MigrationCoordinator
 
 PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
 # Stable, version-independent settings location outside the installed plugin folder.
@@ -42,6 +43,7 @@ _live_estimate_cache = {}
 _progress_lock = threading.RLock()
 _nozzle_lock = threading.RLock()
 _extruders = ExtruderRegistry(USER_CONFIG_DIR)
+_printer_registry = PrinterRegistry(USER_CONFIG_DIR)
 PLUGIN_VERSION = "1.5.0-beta.26-diag.26"
 # Hosts captured when permissions are requested; saving a new host does not grant access.
 _declared_http_hosts = set()
@@ -231,6 +233,20 @@ def write_nozzle_registry(data):
             if getattr(exc, "winerror", None) not in (32, 33) or attempt == 3:
                 raise
             time.sleep(0.10 * (attempt + 1))
+
+
+def _maintenance_migration_coordinator():
+    """Bind actual registry adapters; not enabled until UUID integration is complete."""
+    return MigrationCoordinator(
+        MigrationJournal(USER_CONFIG_DIR),
+        (_printer_registry.lock, _nozzle_lock, _extruders.lock),
+        {"printer_registry": _printer_registry.read,
+         "nozzles": read_nozzle_registry_raw,
+         "extruders": _extruders.read_raw},
+        {"printer_registry": _printer_registry._write,
+         "nozzles": write_nozzle_registry,
+         "extruders": _extruders.write},
+    )
 
 
 def _append_progress_diagnostic(printer_ip, snapshot):
