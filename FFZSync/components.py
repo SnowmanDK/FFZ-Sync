@@ -223,3 +223,48 @@ def account_print_job(registry, printer_id, job_id, start, end, seconds_by_tool)
             data = record_component_job(data, printer_id, kind, job_id, start, end, hours)
         return data
     return registry.update(apply)
+
+
+def scan_global_history(registry, printer_id, jobs, estimate, verify_identity):
+    """Process completed jobs in order, stopping at an uncertain boundary.
+
+    Interrupted jobs require separate verified progress evidence and are not
+    silently credited or skipped. The caller supplies transport-only callbacks.
+    """
+    if str(uuid.UUID(printer_id)) != printer_id:
+        raise ValueError("Canonical printer UUID required")
+    ordered = sorted((job for job in jobs if job.get("status") in
+                      ("completed", "cancelled", "error")),
+                     key=lambda job: (job["end_time"], str(job["job_id"])))
+    count = 0
+    for job in ordered:
+        data = registry.read()
+        if not data.get("legacy_imports", {}).get(printer_id):
+            raise ValueError("Printer component migration required")
+        start, end, jid = job["start_time"], job["end_time"], str(job["job_id"])
+        ledger = data.get("accounted_jobs", {}).get(printer_id, {})
+        legacy = data.get("legacy_accounting", {}).get(printer_id, {})
+        nozzle = legacy.get("nozzles", {})
+        cp = nozzle.get("history_checkpoints", {}).get(printer_id)
+        nozzle_done = (jid in ledger.get("nozzle", {}) or
+                       (cp is not None and (end, jid) <=
+                        (cp["last_processed_end_time"], cp["last_processed_job_id"])) or
+                       any(row.get("job_key") == printer_id + ":" + jid
+                           for row in nozzle.get("usage_jobs", [])))
+        cp = legacy.get("extruders", {}).get("checkpoint")
+        extruder_done = (jid in ledger.get("extruder", {}) or
+                         (cp is not None and (end, jid) <= tuple(cp)))
+        if nozzle_done and extruder_done:
+            continue
+        if not verify_identity():
+            raise ValueError("Printer identity changed during history scan")
+        if job["status"] != "completed":
+            raise ValueError("Interrupted job requires verified progress evidence")
+        durations = estimate(job)
+        if durations is None:
+            raise ValueError("Job duration unavailable")
+        if not verify_identity():
+            raise ValueError("Printer identity changed during history scan")
+        account_print_job(registry, printer_id, jid, start, end, durations)
+        count += 1
+    return count
