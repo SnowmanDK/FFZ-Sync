@@ -33,3 +33,35 @@ class ComponentTests(unittest.TestCase):
             components.assign_component(data, b, "printer-a", "S2", "extruder", 11)
         with self.assertRaises(ValueError):
             components.unmount_component(data, "printer-a", "S1", "nozzle", 9)
+
+
+    def test_persistent_history_and_stock_status(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            registry = components.ComponentRegistry(directory)
+            data, cid = components.add_component(registry.read(), "nozzle", "A", 50)
+            registry.write(data)
+            registry.update(lambda d: components.assign_component(d, cid, "a", "S1", "nozzle", 10))
+            with self.assertRaises(ValueError):
+                registry.update(lambda d: components.set_stock_status(d, cid, "defective"))
+            registry.update(lambda d: components.unmount_component(d, "a", "S1", "nozzle", 20))
+            registry.update(lambda d: components.set_stock_status(d, cid, "transfer"))
+            with self.assertRaises(ValueError):
+                registry.update(lambda d: components.assign_component(d, cid, "b", "S2", "nozzle", 21))
+            registry.update(lambda d: components.set_stock_status(d, cid, "in_stock"))
+            registry.update(lambda d: components.assign_component(d, cid, "b", "S2", "nozzle", 30))
+            restored = components.ComponentRegistry(directory).read()
+            self.assertEqual(components.component_at(restored, "a", "S1", "nozzle", 15), cid)
+            self.assertIsNone(components.component_at(restored, "a", "S1", "nozzle", 25))
+            self.assertEqual(components.component_at(restored, "b", "S2", "nozzle", 35), cid)
+            self.assertEqual(restored["components"][cid]["hours"], 50)
+
+    def test_corrupt_registry_not_overwritten(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            registry = components.ComponentRegistry(directory)
+            path = Path(registry.path)
+            path.write_text("invalid json", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                registry.write(components.empty_registry())
+            self.assertEqual(path.read_text(encoding="utf-8"), "invalid json")
