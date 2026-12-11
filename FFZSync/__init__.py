@@ -2803,18 +2803,22 @@ def run_background_bridge(capability):
                 time.monotonic() - last_nozzle_history_check >= 30):
             last_nozzle_history_check = time.monotonic()
             try:
-                update_nozzle_usage_from_history(printer_ip)
-            except (OSError, ValueError, TimeoutError, urllib.error.URLError) as exc:
-                # History is optional; never interfere with filament synchronization.
-                if getattr(run_background_bridge, "_last_nozzle_error", None) != str(exc):
-                    debug_event("INFO", "nozzle_history_unavailable", reason=str(exc)[:180])
-                run_background_bridge._last_nozzle_error = str(exc)
-            try:
-                _require_legacy_maintenance_writable()
-                _extruders.scan(printer_ip, _estimate_history_job)
-                _extruders.scan_status.pop(printer_ip, None)
-            except (OSError, ValueError, KeyError, TypeError) as exc:
-                _extruders.scan_status[printer_ip] = str(exc)[:180]
+                migrated = bool(_component_registry.read().get("legacy_imports"))
+                if migrated:
+                    _scan_migrated_component_history(printer_ip)
+                else:
+                    update_nozzle_usage_from_history(printer_ip)
+                    _require_legacy_maintenance_writable()
+                    _extruders.scan(printer_ip, _estimate_history_job)
+                    _extruders.scan_status.pop(printer_ip, None)
+            except (OSError, ValueError, KeyError, TypeError, TimeoutError, urllib.error.URLError) as exc:
+                # Never fall back to IP-based accounting after global import.
+                error = str(exc)[:180]
+                if getattr(run_background_bridge, "_last_nozzle_error", None) != error:
+                    debug_event("INFO", "component_history_unavailable", reason=error)
+                run_background_bridge._last_nozzle_error = error
+            else:
+                run_background_bridge._last_nozzle_error = None
         status_update["live_nozzle_tools"] = live_display if status_update.get("status") == "Connected" and live_display_host == printer_ip and printer_ip in _live_estimate_cache else {}
         try:
             status_update["live_extruder_tools"] = _live_extruder_tools(printer_ip, status_update["live_nozzle_tools"])
