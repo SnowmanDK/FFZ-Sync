@@ -223,3 +223,43 @@ class PrinterIdentityTests(unittest.TestCase):
                        "printer_registry": lambda: records}
             self.assertEqual(store.recover(readers, {}), "conflict")
             self.assertIsNotNone(store.read())
+
+
+    def test_coordinator_holds_locks_and_requires_confirmation(self):
+        from contextlib import contextmanager
+        with tempfile.TemporaryDirectory() as directory:
+            held = []
+            @contextmanager
+            def lock(name):
+                held.append(name)
+                try:
+                    yield
+                finally:
+                    held.remove(name)
+            state = {"printer_registry": {"uuid": {}}, "extruders": {"old": 100}}
+            def read(name):
+                self.assertEqual(held, ["printer", "extruder"])
+                return state[name]
+            def write(name, value):
+                self.assertEqual(held, ["printer", "extruder"])
+                state[name] = value
+            readers = {name: lambda name=name: read(name) for name in state}
+            writers = {name: lambda value, name=name: write(name, value) for name in state}
+            coordinator = identity.MigrationCoordinator(identity.MigrationJournal(directory),
+                [], readers, writers)
+            class Lock:
+                def __init__(self, name):
+                    self.name = name
+                def __enter__(self):
+                    self.context = lock(self.name)
+                    return self.context.__enter__()
+                def __exit__(self, *args):
+                    return self.context.__exit__(*args)
+            coordinator.locks = (Lock("printer"), Lock("extruder"))
+            transform = {"extruders": lambda data: {"uuid": data["old"]}}
+            self.assertEqual(coordinator.migrate("uuid", "old", transform), "confirmation_required")
+            self.assertEqual(state["extruders"], {"old": 100})
+            self.assertEqual(coordinator.migrate("uuid", "old", transform, confirmed=True), "completed")
+            self.assertEqual(state["extruders"], {"uuid": 100})
+            self.assertEqual(held, [])
+            self.assertEqual(coordinator.migrate("uuid", "old", transform, confirmed=True), "already_migrated")
