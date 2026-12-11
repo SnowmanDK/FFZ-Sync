@@ -263,3 +263,30 @@ class PrinterIdentityTests(unittest.TestCase):
             self.assertEqual(state["extruders"], {"uuid": 100})
             self.assertEqual(held, [])
             self.assertEqual(coordinator.migrate("uuid", "old", transform, confirmed=True), "already_migrated")
+
+
+    def test_nozzle_history_migration_preserves_inventory_and_other_printers(self):
+        import copy
+        data = {"nozzles": [{"id": "A", "hours": 123.45}],
+                "assignments": {"S1": "A"},
+                "assignment_history": [{"slot": "S1", "nozzle_id": "A", "time": 1}],
+                "history_checkpoints": {"old": {"last_processed_job_id": "001"},
+                                        "other": {"last_processed_job_id": "002"}},
+                "usage_jobs": [{"job_key": "old:001", "nozzle_id": "A", "estimated_hours": 1},
+                               {"job_key": "other:001", "nozzle_id": "A", "estimated_hours": 2}]}
+        original = copy.deepcopy(data)
+        migrated = identity.migrate_nozzle_history(data, "old", "uuid")
+        self.assertEqual(data, original)
+        for key in ("nozzles", "assignments", "assignment_history"):
+            self.assertEqual(migrated[key], original[key])
+        self.assertEqual(migrated["history_checkpoints"]["uuid"], original["history_checkpoints"]["old"])
+        self.assertNotIn("old", migrated["history_checkpoints"])
+        self.assertEqual(migrated["history_checkpoints"]["other"], original["history_checkpoints"]["other"])
+        self.assertEqual(migrated["usage_jobs"][0], dict(original["usage_jobs"][0], job_key="uuid:001"))
+        self.assertEqual(migrated["usage_jobs"][1], original["usage_jobs"][1])
+
+    def test_nozzle_history_migration_rejects_job_collision(self):
+        data = {"usage_jobs": [{"job_key": "old:001"}, {"job_key": "uuid:001"}]}
+        with self.assertRaises(ValueError):
+            identity.migrate_nozzle_history(data, "old", "uuid")
+        self.assertEqual(data["usage_jobs"][0]["job_key"], "old:001")
