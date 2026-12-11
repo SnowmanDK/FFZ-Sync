@@ -261,3 +261,51 @@ class MigrationJournal:
                 raise ValueError("Migration write verification failed: " + name)
         os.unlink(self.path)
         return "completed"
+
+
+class MigrationCoordinator:
+    """Coordinate migration with the existing registry locks.
+
+    All participating maintenance paths must use these same locks. Startup
+    must recover a pending journal before enabling maintenance workers.
+    """
+    def __init__(self, journal, locks, readers, writers):
+        self.journal = journal
+        self.locks = tuple(locks)
+        self.readers = readers
+        self.writers = writers
+
+    def _locked(self):
+        from contextlib import ExitStack
+        stack = ExitStack()
+        try:
+            for lock in self.locks:
+                stack.enter_context(lock)
+        except BaseException:
+            stack.close()
+            raise
+        return stack
+
+    def recover(self):
+        with self._locked():
+            return self.journal.recover(self.readers, self.writers)
+
+    def migrate(self, printer_id, legacy_key, transform, confirmed=False):
+        with self._locked():
+            if self.journal.read() is not None:
+                raise ValueError("Pending migration must be recovered first")
+            records = self.readers["printer_registry"]()
+            decision = plan_legacy_migration(records, printer_id, legacy_key, confirmed)
+            if decision["status"] != "ready":
+                return decision["status"]
+            import copy
+            changes = {}
+            for name, convert in transform.items():
+                if name == "printer_registry":
+                    raise ValueError("Printer registry is managed separately")
+                before = copy.deepcopy(self.readers[name]())
+                after = convert(copy.deepcopy(before))
+                changes[name] = {"before": before, "after": after}
+            prepared = prepare_migration_journal(records, printer_id, legacy_key, changes, confirmed)
+            self.journal.prepare(prepared)
+            return self.journal.recover(self.readers, self.writers)
