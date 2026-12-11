@@ -2805,10 +2805,28 @@ def run_background_bridge(capability):
                 time.monotonic() - last_progress_checkpoint >= 15):
             last_progress_checkpoint = time.monotonic()
             try:
-                active = capture_print_progress_checkpoint(printer_ip)
-                cached = _live_estimate_cache.get(printer_ip, {})
-                live_display = cached.get("tools", {}) if active and cached.get("valid") and cached.get("session") == _checkpoint_sessions.get(printer_ip, {}).get("session") else {}
-                live_display_host = printer_ip
+                if _component_registry.read().get("legacy_imports"):
+                    decision = maintenance_identity(_printer_registry, printer_ip,
+                        _maintenance_moonraker_request, _component_registry,
+                        MigrationJournal(USER_CONFIG_DIR))
+                    if decision["status"] != "ready":
+                        raise ValueError("Maintenance identity: " + decision["status"])
+                    pid = decision["printer_id"]
+                    def verify_progress_identity():
+                        current = maintenance_identity(_printer_registry, printer_ip,
+                            _maintenance_moonraker_request, _component_registry,
+                            MigrationJournal(USER_CONFIG_DIR))
+                        return current.get("status") == "ready" and current.get("printer_id") == pid
+                    active = capture_print_progress_checkpoint(printer_ip, printer_id=pid,
+                        verify_identity=verify_progress_identity)
+                    # Do not publish through the legacy IP-keyed display path.
+                    live_display = {}
+                    live_display_host = None
+                else:
+                    active = capture_print_progress_checkpoint(printer_ip)
+                    cached = _live_estimate_cache.get(printer_ip, {})
+                    live_display = cached.get("tools", {}) if active and cached.get("valid") and cached.get("session") == _checkpoint_sessions.get(printer_ip, {}).get("session") else {}
+                    live_display_host = printer_ip
             except (OSError, ValueError, TimeoutError, urllib.error.URLError) as exc:
                 live_display = {}
                 # Noncritical: keep filament sync and completed-job tracking running.
