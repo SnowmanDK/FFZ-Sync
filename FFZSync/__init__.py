@@ -306,6 +306,7 @@ def capture_print_progress_checkpoint(printer_ip):
     or printer outage cannot accidentally alter permanent usage counters.
     The last printing snapshot is retained when the printer returns to standby.
     """
+    _require_legacy_maintenance_writable()
     base = "http://" + printer_ip + ":7125"
     query = "/printer/objects/query?virtual_sdcard&print_stats"
     request = urllib.request.Request(base + query, headers={"User-Agent": "FFZ Sync"})
@@ -443,7 +444,16 @@ def _parse_decimal_input(value):
     return float(value)
 
 
+def _require_legacy_maintenance_writable():
+    """Prevent old writers from diverging after global import or interrupted migration."""
+    if MigrationJournal(USER_CONFIG_DIR).read() is not None:
+        raise ValueError("Maintenance migration pending")
+    if _component_registry.read().get("legacy_imports"):
+        raise ValueError("Legacy maintenance writes disabled after global import")
+
+
 def update_nozzle_registry(request):
+    _require_legacy_maintenance_writable()
     action = request.get("action")
     hours_correction = None
     assignment_change = None
@@ -747,6 +757,7 @@ def interrupted_checkpoint(printer_ip, job):
 
 def cleanup_checkpoints():
     """Only remove files whose last observation is covered by committed history."""
+    _require_legacy_maintenance_writable()
     config = normalize_config(read_persistent_config())
     with _nozzle_lock:
         registry = read_nozzle_registry()
@@ -829,6 +840,7 @@ def update_nozzle_usage_from_history(printer_ip):
     The nozzle-hour increment and checkpoint are written to the SAME JSON
     snapshot. An unreadable job or failed save halts advancement for this scan.
     """
+    _require_legacy_maintenance_writable()
     with _nozzle_lock:
         registry = read_nozzle_registry()
         events = registry.get("assignment_history", [])
@@ -1061,6 +1073,7 @@ class _ApplyStatusHandler(BaseHTTPRequestHandler):
                 printer = active_printer_identity()[1]
                 if not isinstance(request, dict) or not printer or request.get("printer") != printer:
                     raise ValueError("Select the printer again before editing extruders")
+                _require_legacy_maintenance_writable()
                 if request.get("action") == "activity":
                     if printer_host_declared(printer) and _extruders.view(printer)["registry"]:
                         _extruders.refresh_activity(printer)
@@ -2767,6 +2780,7 @@ def run_background_bridge(capability):
                     debug_event("INFO", "nozzle_history_unavailable", reason=str(exc)[:180])
                 run_background_bridge._last_nozzle_error = str(exc)
             try:
+                _require_legacy_maintenance_writable()
                 _extruders.scan(printer_ip, _estimate_history_job)
                 _extruders.scan_status.pop(printer_ip, None)
             except (OSError, ValueError, KeyError, TypeError) as exc:
