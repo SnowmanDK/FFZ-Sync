@@ -86,3 +86,23 @@ def prepare_component_import(coordinator, printer_id, legacy_key, nozzles, extru
         {"components": lambda registry: import_legacy_components(
             registry, printer_id, nozzles, extruders, confirmed=confirmed)},
         confirmed=confirmed)
+
+
+def import_from_readers(coordinator, printer_id, legacy_key, *, confirmed=False):
+    """Read live legacy snapshots under the same locks as journal preparation."""
+    with coordinator._locked():
+        if coordinator.journal.read() is not None:
+            raise ValueError("Pending migration must be recovered first")
+        if not confirmed:
+            return "confirmation_required"
+        nozzles = coordinator.readers["nozzles"]()
+        extruders = coordinator.readers["extruders"]()
+        # The nozzle inventory is global in the legacy format. Refuse mixed
+        # historical ownership rather than attributing it to the current UUID.
+        for event in nozzles.get("assignment_history", []):
+            owner = event.get("printer_ip")
+            if owner and owner != legacy_key:
+                raise ValueError("Mixed legacy nozzle ownership requires review")
+        return prepare_component_import(
+            coordinator, printer_id, legacy_key, nozzles,
+            extruders.get(legacy_key, {}), confirmed=True)
