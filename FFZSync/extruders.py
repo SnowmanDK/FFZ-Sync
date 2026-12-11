@@ -189,14 +189,14 @@ class ExtruderRegistry:
             return {"printer": printer, "registry": data, "activity": activity,
                     "scan_status": self.scan_status.get(printer, "")}
 
-    def prepare(self, printer, reachable):
+    def prepare(self, printer, reachable, *, address=None):
         with self.lock:
             if printer in self.read():
                 raise ValueError("Extruders have already been initialized")
         hours = None
         if reachable:
             try:
-                totals = moonraker(printer, "/server/history/totals")["job_totals"]
+                totals = moonraker(address if address is not None else printer, "/server/history/totals")["job_totals"]
                 seconds = totals.get("total_print_time")
                 if number(seconds):
                     hours = seconds / 3600
@@ -327,7 +327,7 @@ class ExtruderRegistry:
                 cutoffs.setdefault(self.proposal["printer"], self.proposal["cutoff"])
             return cutoffs
 
-    def refresh_activity(self, printer):
+    def refresh_activity(self, printer, *, address=None):
         now = time.time()
         today = datetime.date.fromtimestamp(now).isoformat()
         with self.lock:
@@ -341,7 +341,7 @@ class ExtruderRegistry:
             if last and now - last[0] < 300:
                 return
         try:
-            result = recent_print_usage(printer, now)
+            result = recent_print_usage(address if address is not None else printer, now)
             result.update(calculation_date=today, calculated_at=now)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             with self.lock:
@@ -365,7 +365,8 @@ class ExtruderRegistry:
                 assignments.pop(event["slot"], None)
         return assignments
 
-    def scan(self, printer, estimate_job):
+    def scan(self, printer, estimate_job, *, address=None):
+        transport = address if address is not None else printer
         with self.lock:
             data = self.read().get(printer)
         if data is None:
@@ -375,7 +376,7 @@ class ExtruderRegistry:
         # Keep a rolling overlap for same-second completion times. The ordered
         # checkpoint and increments are committed in the same registry write.
         jobs = sorted(
-            (job for job in history(printer, checkpoint[0] - 1, time.time())
+            (job for job in history(transport, checkpoint[0] - 1, time.time())
              if job.get("status") != "in_progress" and number(job.get("end_time"))
              and number(job.get("start_time")) and cutoff <= job["start_time"] <= job["end_time"]),
             key=lambda job: (job["end_time"], str(job["job_id"])))
@@ -385,7 +386,7 @@ class ExtruderRegistry:
             if point <= checkpoint:
                 continue
             assignments = self.assignments_for_job(data, start, end)
-            estimate = estimate_job(printer, job) if any(assignments.values()) else {}
+            estimate = estimate_job(transport, job) if any(assignments.values()) else {}
             if estimate is None:
                 raise ValueError("G-code unavailable or unsupported for job " + point[1])
             duration = job.get("print_duration")
