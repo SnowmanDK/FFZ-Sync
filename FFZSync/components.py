@@ -130,3 +130,44 @@ class ComponentRegistry:
             updated = transform(self.read())
             self.write(updated)
             return updated
+
+
+def record_component_job(data, printer_id, kind, job_id, start, end, hours_by_slot):
+    """Atomically account a completed job against stable historical assignments.
+
+    Reject ambiguous mounting changes rather than crediting the wrong component.
+    Job IDs are scoped to a physical printer and component kind.
+    """
+    if str(uuid.UUID(printer_id)) != printer_id:
+        raise ValueError("Canonical printer UUID required")
+    if kind not in ("nozzle", "extruder") or not isinstance(job_id, str) or not job_id:
+        raise ValueError("Invalid job identity")
+    if any(type(t) not in (int, float) or not math.isfinite(t) for t in (start, end)) or not 0 <= start <= end:
+        raise ValueError("Invalid job times")
+    if printer_id not in data["assignments"]:
+        raise ValueError("Unknown printer assignments")
+    result = copy.deepcopy(data)
+    jobs = result.setdefault("accounted_jobs", {}).setdefault(printer_id, {}).setdefault(kind, {})
+    if job_id in jobs:
+        if jobs[job_id] != {"start": start, "end": end, "hours_by_slot": hours_by_slot}:
+            raise ValueError("Conflicting job accounting")
+        return result
+    for slot, hours in hours_by_slot.items():
+        if slot not in ("S1", "S2", "S3", "S4") or type(hours) not in (int, float) or not math.isfinite(hours) or not 0 <= hours <= (end-start)/3600:
+            raise ValueError("Invalid component job duration")
+        if not hours:
+            continue
+        position = kind + ":" + slot
+        if any(event["printer_id"] == printer_id and event["position"] == position
+               and start < event["time"] <= end for event in result["assignment_history"]):
+            raise ValueError("Component changed during job")
+        cid = component_at(result, printer_id, slot, kind, start)
+        if cid is None or result["components"][cid]["kind"] != kind:
+            raise ValueError("Unknown historical component")
+        item = result["components"][cid]
+        item["hours"] += hours
+        gear = item.get("tasks", {}).get("feed_gear")
+        if kind == "extruder" and gear and end <= gear["baseline_time"]:
+            gear["baseline_hours"] += hours
+    jobs[job_id] = {"start": start, "end": end, "hours_by_slot": copy.deepcopy(hours_by_slot)}
+    return result
