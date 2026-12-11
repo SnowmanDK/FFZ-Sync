@@ -281,3 +281,22 @@ class ComponentMigrationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 components.account_print_job(registry, self.pid, "new", 20, 3620, {0: 3600})
             self.assertEqual(registry.read(), data)
+
+
+    def test_global_history_scan_revalidates_identity_and_deduplicates(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            registry = components.ComponentRegistry(directory)
+            registry.write(self.migrate())
+            job = dict(job_id="new", start_time=10, end_time=3610, status="completed")
+            checks = iter((True, False))
+            before = registry.read()
+            with self.assertRaisesRegex(ValueError, "identity changed"):
+                components.scan_global_history(registry, self.pid, [job],
+                    lambda _: {0: 3600}, lambda: next(checks))
+            self.assertEqual(registry.read(), before)
+            self.assertEqual(components.scan_global_history(registry, self.pid, [job],
+                lambda _: {0: 3600}, lambda: True), 1)
+            self.assertEqual(components.scan_global_history(registry, self.pid, [job],
+                lambda _: self.fail("Already accounted"), lambda: True), 0)
+            self.assertEqual(registry.read()["components"]["n1"]["hours"], 43)
