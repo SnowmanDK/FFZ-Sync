@@ -209,3 +209,55 @@ def migration_recovery_action(current, snapshots):
     if current == snapshots["before"]:
         return "apply"
     return "conflict"
+
+
+class MigrationJournal:
+    """Persist a single pending transaction using fixed Orca-compatible paths.
+
+    The caller must hold exclusive access to all participating registries
+    throughout preparation and recovery, including after a restart.
+    """
+    def __init__(self, directory):
+        self.path = os.path.join(directory, "printer_migration.json")
+
+    def read(self):
+        try:
+            with open(self.path, encoding="utf-8") as file:
+                journal = json.load(file)
+        except FileNotFoundError:
+            return None
+        if not isinstance(journal, dict) or journal.get("status") != "prepared":
+            raise ValueError("Invalid migration journal")
+        return journal
+
+    def prepare(self, journal):
+        if self.read() is not None:
+            raise ValueError("Pending migration must be recovered first")
+        if journal.get("status") != "prepared":
+            raise ValueError("Migration is not prepared")
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        temporary = self.path + ".tmp"
+        with open(temporary, "w", encoding="utf-8") as file:
+            json.dump(journal, file, indent=2)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(temporary, self.path)
+
+    def recover(self, readers, writers):
+        """Resume idempotently; refuse conflicts before performing any writes."""
+        journal = self.read()
+        if journal is None:
+            return "no_pending_migration"
+        changes = dict(journal["changes"])
+        changes["printer_registry"] = journal["printer_registry"]
+        actions = {name: migration_recovery_action(readers[name](), snapshots)
+                   for name, snapshots in changes.items()}
+        if "conflict" in actions.values():
+            return "conflict"
+        for name, snapshots in changes.items():
+            if actions[name] == "apply":
+                writers[name](snapshots["after"])
+            if readers[name]() != snapshots["after"]:
+                raise ValueError("Migration write verification failed: " + name)
+        os.unlink(self.path)
+        return "completed"
