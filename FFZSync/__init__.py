@@ -3030,6 +3030,15 @@ class FFZSyncCapability(orca.script.ScriptPluginCapabilityBase):
         with _debug_lock:
             with open(debug_log_path, "w", encoding="utf-8") as fh:
                 json.dump([], fh)
+        # Recover before exposing any maintenance writers. A conflict must
+        # never allow legacy workers to overwrite a partially migrated snapshot.
+        try:
+            recovery = _maintenance_migration_coordinator().recover()
+            if recovery not in ("completed", "no_pending_migration"):
+                raise ValueError("Maintenance migration recovery: " + recovery)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            debug_event("ERROR", "maintenance_migration_recovery_blocked", error=str(exc))
+            return
         self.apply_status_server = start_apply_status_server()
         self.bg_thread = threading.Thread(
             target=run_background_bridge, args=(self,), daemon=True,
