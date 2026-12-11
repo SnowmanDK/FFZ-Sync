@@ -335,3 +335,21 @@ def migrate_nozzle_history(data, legacy_key, printer_id):
             job["job_key"] = target
             existing.add(target)
     return result
+
+
+def maintenance_identity(registry, address, moonraker_request, component_registry, journal):
+    """Fail closed until hardware identity and global migration are verified.
+
+    Never use a network address or a cached profile as a registry key.
+    """
+    if journal.read() is not None:
+        return {"status": "migration_pending"}
+    decision = resolve_connected_printer(registry, address, moonraker_request)
+    if decision["status"] != "matched":
+        return decision
+    pid = decision["printer_id"]
+    if str(uuid.UUID(pid)) != pid:
+        raise ValueError("Invalid registered printer UUID")
+    if not component_registry.read().get("legacy_imports", {}).get(pid):
+        return {"status": "migration_required", "printer_id": pid}
+    return {"status": "ready", "printer_id": pid}
