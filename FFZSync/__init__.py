@@ -2457,9 +2457,10 @@ def run_background_bridge(capability):
             last_cleanup = time.monotonic()
             try:
                 removed = cleanup_checkpoints()
-                debug_event("INFO", "checkpoint_cleanup_completed", source="automatic", removed=removed)
-            except OSError as exc:
-                debug_event("WARN", "checkpoint_cleanup_failed", reason=str(exc))
+                if removed > 0:
+                    debug_event("INFO", "checkpoint_cleanup_completed", source="automatic", removed=removed)
+            except (OSError, ValueError) as exc:
+                debug_event("WARN", "checkpoint_cleanup_failed", source="automatic", reason=str(exc))
         config = read_capability_config(capability)
         # For ordinary worker polls, the persisted values are authoritative.
         stable = read_persistent_config()
