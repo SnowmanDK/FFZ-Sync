@@ -131,3 +131,25 @@ def legacy_extruder_view(registry, printer_id):
                 extruders=[copy.deepcopy(item) for cid, item in registry["components"].items()
                            if cid in ids and item["kind"] == "extruder"])
     return data
+
+
+def legacy_nozzle_view(registry, printer_id):
+    """Detached compatibility view; global inventory remains authoritative."""
+    accounting = registry.get("legacy_accounting", {}).get(printer_id)
+    if accounting is None:
+        return None
+    data = copy.deepcopy(accounting["nozzles"])
+    positions = registry["assignments"].get(printer_id, {})
+    data.update(
+        assignments={position.split(":", 1)[1]: cid
+                     for position, cid in positions.items()
+                     if position.startswith("nozzle:")},
+        assignment_history=[{"slot": event["position"].split(":", 1)[1],
+                             "nozzle_id": event["component_id"], "time": event["time"],
+                             "printer_id": printer_id}
+                            for event in registry["assignment_history"]
+                            if event["printer_id"] == printer_id
+                            and event["position"].startswith("nozzle:")],
+        nozzles=[copy.deepcopy(item) for item in registry["components"].values()
+                 if item["kind"] == "nozzle"])
+    return data
