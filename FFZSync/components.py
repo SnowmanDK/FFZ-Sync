@@ -66,3 +66,67 @@ def unmount_component(data, printer_id, slot, kind, timestamp):
     history.append({"printer_id": printer_id, "position": position,
                     "component_id": None, "time": timestamp})
     return result
+
+
+def component_at(data, printer_id, slot, kind, timestamp):
+    """Resolve historical ownership, not the component currently mounted."""
+    position = kind + ":" + slot
+    matches = [event for event in data["assignment_history"]
+               if event["printer_id"] == printer_id and event["position"] == position
+               and event["time"] <= timestamp]
+    return matches[-1]["component_id"] if matches else None
+
+
+def set_stock_status(data, component_id, status):
+    if status not in ("in_stock", "defective", "retired", "transfer"):
+        raise ValueError("Invalid stock status")
+    result = copy.deepcopy(data)
+    component = result["components"][component_id]
+    if component["status"] == "mounted" or any(
+            component_id in positions.values() for positions in result["assignments"].values()):
+        raise ValueError("Unmount component before changing stock status")
+    component["status"] = status
+    return result
+
+
+class ComponentRegistry:
+    """Fixed-path atomic persistence; serialize transactions within one process."""
+    def __init__(self, directory):
+        import os
+        import threading
+        self.path = os.path.join(directory, "component_registry.json")
+        self.lock = threading.RLock()
+
+    def read(self):
+        import json
+        with self.lock:
+            try:
+                with open(self.path, encoding="utf-8") as file:
+                    data = json.load(file)
+            except FileNotFoundError:
+                return empty_registry()
+            if (not isinstance(data, dict) or data.get("schema_version") != 1
+                    or not isinstance(data.get("components"), dict)
+                    or not isinstance(data.get("assignments"), dict)
+                    or not isinstance(data.get("assignment_history"), list)):
+                raise ValueError("Invalid component registry")
+            return data
+
+    def write(self, data):
+        import os
+        import json
+        with self.lock:
+            self.read()  # Never overwrite an unreadable existing registry.
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            temporary = self.path + ".tmp"
+            with open(temporary, "w", encoding="utf-8") as file:
+                json.dump(data, file, indent=2, allow_nan=False)
+                file.flush()
+                os.fsync(file.fileno())
+            os.replace(temporary, self.path)
+
+    def update(self, transform):
+        with self.lock:
+            updated = transform(self.read())
+            self.write(updated)
+            return updated
