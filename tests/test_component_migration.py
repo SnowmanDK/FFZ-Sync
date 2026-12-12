@@ -320,3 +320,23 @@ class ComponentMigrationTests(unittest.TestCase):
             self.assertNotIn("partial", registry.read()["unresolved_jobs"][self.pid])
             self.assertEqual(components.scan_global_history(registry, self.pid, [job],
                 lambda _: self.fail("Duplicate interrupted job"), lambda: True), 0)
+
+
+    def test_unresolved_job_retried_outside_history_window(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            registry = components.ComponentRegistry(directory)
+            registry.write(self.migrate())
+            job = dict(job_id="partial", filename="tower.gcode",
+                       start_time=10, end_time=3610, status="cancelled")
+            later = dict(job_id="later", filename="next.gcode",
+                         start_time=3611, end_time=7211, status="completed")
+            self.assertEqual(components.scan_global_history(registry, self.pid,
+                [job, later], lambda j: None if j["job_id"] == "partial" else {0: 3600},
+                lambda: True), 1)
+            self.assertEqual(registry.read()["components"]["n1"]["hours"], 43)
+            self.assertEqual(components.scan_global_history(registry, self.pid,
+                [], lambda j: {0: 1800} if j["filename"] == "tower.gcode" else None,
+                lambda: True), 1)
+            self.assertEqual(registry.read()["components"]["n1"]["hours"], 43.5)
+            self.assertFalse(registry.read()["unresolved_jobs"][self.pid])
