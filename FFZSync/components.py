@@ -258,9 +258,9 @@ def scan_global_history(registry, printer_id, jobs, estimate, verify_identity):
             continue
         if not verify_identity():
             raise ValueError("Printer identity changed during history scan")
-        if job["status"] != "completed":
-            raise ValueError("Interrupted job requires verified progress evidence")
         durations = estimate(job)
+        if job["status"] != "completed" and not durations:
+            raise ValueError("Interrupted job requires verified progress evidence")
         if durations is None:
             raise ValueError("Job duration unavailable")
         if not verify_identity():
