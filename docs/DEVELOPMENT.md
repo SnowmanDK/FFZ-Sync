@@ -1,5 +1,8 @@
 # FFZ Sync — Development Guide
 
+> **Development update (diag.25):** Automatic activity calculations use the previous 30 completed calendar days, including idle days. The current day is excluded. FFZ refreshes the calculation daily when Moonraker is reachable and sufficient history is available. If refresh fails, the last valid result is retained; manual intervals remain available. No lifetime-average fallback is used. The 90-day descriptions below refer to the released diag.20 baseline, not the current development implementation.
+
+
 **Version: 1.5.0-beta.20-diag.20**
 
 Originally created and developed by **SnowmanDK**.

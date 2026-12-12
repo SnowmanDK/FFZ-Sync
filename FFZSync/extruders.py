@@ -1,4 +1,5 @@
 """Physical extruder inventory and Moonraker-based maintenance accounting."""
+import datetime
 import json
 import math
 import os
@@ -11,7 +12,7 @@ import urllib.request
 SLOTS = ("S1", "S2", "S3", "S4")
 TASKS = ("feed_gear", "cooling_fan", "heatsink_fan")
 DAY = 86400
-WINDOW = 90 * DAY
+WINDOW = 30 * DAY
 PAGE_SIZE = 50
 MAX_PAGES = 100
 
@@ -45,6 +46,46 @@ def decimal_number(value):
     return float(value)
 
 
+def factory_intervals():
+    return {"feed_gear": 3000, "load_thresholds": [5, 10],
+            "cooling_fan": [9, 6, 3], "heatsink_fan": [9, 6, 3]}
+
+
+def validate_intervals(values):
+    if not isinstance(values, dict) or set(values) != set(factory_intervals()):
+        raise ValueError("Invalid maintenance defaults")
+    gear = decimal_number(values["feed_gear"])
+    thresholds = values["load_thresholds"]
+    if not isinstance(thresholds, list) or len(thresholds) != 2:
+        raise ValueError("Enter two load thresholds")
+    thresholds = [decimal_number(value) for value in thresholds]
+    if not 0 < thresholds[0] < thresholds[1] <= 24:
+        raise ValueError("Load thresholds must be increasing and within 24 hours")
+    result = {"feed_gear": gear, "load_thresholds": thresholds}
+    for task in ("cooling_fan", "heatsink_fan"):
+        months = values[task]
+        if not isinstance(months, list) or len(months) != 3 or not all(
+                type(value) is int and 1 <= value <= 120 for value in months):
+            raise ValueError("Enter three whole month intervals between 1 and 120")
+        if not months[0] >= months[1] >= months[2]:
+            raise ValueError("Higher usage must not increase the maintenance interval")
+        result[task] = months
+    return result
+
+
+def effective_interval(data, task, service, activity):
+    defaults = data.get("maintenance_defaults", factory_intervals())
+    if service.get("interval") is not None:
+        return service["interval"]
+    if task == "feed_gear":
+        return defaults[task]
+    hours = activity.get("hours_per_day")
+    if not number(hours):
+        return None
+    low, high = defaults["load_thresholds"]
+    return defaults[task][0 if hours < low else 1 if hours < high else 2]
+
+
 def fan_interval(hours_per_day):
     if hours_per_day < 5:
         return 9
@@ -69,12 +110,14 @@ def history(printer, since, before):
 
 def recent_print_usage(printer, now):
     """Treat the window as unknown unless retained history reaches its start."""
-    since = now - WINDOW
+    today = datetime.datetime.fromtimestamp(now).date()
+    since = datetime.datetime.combine(today - datetime.timedelta(days=30), datetime.time.min).timestamp()
+    now = datetime.datetime.combine(today, datetime.time.min).timestamp()
     # Moonraker filters "before" by end time and "since" by start time.
     previous = moonraker(printer, "/server/history/list", before=since,
                          order="desc", limit=1)["jobs"]
     if not previous or not number(previous[0].get("start_time")):
-        raise ValueError("Moonraker history does not cover 90 days")
+        raise ValueError("Moonraker history does not cover 30 days")
     seconds = 0
     for job in history(printer, previous[0]["start_time"], now):
         start, end, duration = (job.get(key) for key in ("start_time", "end_time", "print_duration"))
@@ -85,9 +128,9 @@ def recent_print_usage(printer, now):
         if end <= since:
             continue
         if end > now or start < since:
-            raise ValueError("A print crosses the 90-day boundary; active time within the window is unknown")
+            raise ValueError("A print crosses the 30-day boundary; active time within the window is unknown")
         seconds += duration
-    hours_per_day = seconds / (90 * 3600)
+    hours_per_day = seconds / (30 * 3600)
     return {"hours_per_day": hours_per_day, "months": fan_interval(hours_per_day)}
 
 
@@ -99,7 +142,8 @@ class ExtruderRegistry:
         self.activity = {}
         self.scan_status = {}
 
-    def read(self):
+    def read_raw(self):
+        """Read validated snapshots without triggering maintenance migrations."""
         try:
             with open(os.path.join(self.directory, "extruder_registry.json"), encoding="utf-8") as file:
                 data = json.load(file)
@@ -108,6 +152,24 @@ class ExtruderRegistry:
         if not isinstance(data, dict) or data.get("schema_version") != 1 or not isinstance(data.get("printers"), dict):
             raise ValueError("Invalid extruder registry")
         return data["printers"]
+
+    def read(self):
+        printers = self.read_raw()
+        migrated = False
+        for printer_data in printers.values():
+            for component in printer_data.get("extruders", []):
+                gear = component.get("tasks", {}).get("feed_gear")
+                if not isinstance(gear, dict) or gear.get("baseline_version") == 2:
+                    continue
+                # Before baseline_version 2, an empty service history means no
+                # service was recorded. Count the component's full lifetime.
+                if not gear.get("history"):
+                    gear["baseline_hours"] = 0
+                gear["baseline_version"] = 2
+                migrated = True
+        if migrated:
+            self.write(printers)
+        return printers
 
     def write(self, printers):
         os.makedirs(self.directory, exist_ok=True)
@@ -123,18 +185,18 @@ class ExtruderRegistry:
     def view(self, printer):
         with self.lock:
             data = self.read().get(printer)
-            activity = self.activity.get(printer, (0, {}))[1]
+            activity = self.activity.get(printer, (0, (data or {}).get("activity", {})))[1]
             return {"printer": printer, "registry": data, "activity": activity,
                     "scan_status": self.scan_status.get(printer, "")}
 
-    def prepare(self, printer, reachable):
+    def prepare(self, printer, reachable, *, address=None):
         with self.lock:
             if printer in self.read():
                 raise ValueError("Extruders have already been initialized")
         hours = None
         if reachable:
             try:
-                totals = moonraker(printer, "/server/history/totals")["job_totals"]
+                totals = moonraker(address if address is not None else printer, "/server/history/totals")["job_totals"]
                 seconds = totals.get("total_print_time")
                 if number(seconds):
                     hours = seconds / 3600
@@ -154,8 +216,10 @@ class ExtruderRegistry:
             raise ValueError("Lifetime must be a nonnegative number")
         return {"id": secrets.token_hex(8), "name": name.strip(), "hours": hours,
                 "commissioned_at": now, "tasks": {
-                    task: {"interval": 3000 if task == "feed_gear" else None,
-                           "baseline_hours": hours, "baseline_time": now, "history": []}
+                    task: {"interval": None,
+                           "baseline_hours": 0 if task == "feed_gear" else hours,
+                           "baseline_time": now, "history": [],
+                           **({"baseline_version": 2} if task == "feed_gear" else {})}
                     for task in TASKS}}
 
     @staticmethod
@@ -200,6 +264,10 @@ class ExtruderRegistry:
                 printers[printer] = data
             elif data is None:
                 raise ValueError("Initialize Extruder Manager first")
+            elif action == "maintenance_defaults":
+                data["maintenance_defaults"] = validate_intervals(request.get("defaults"))
+            elif action == "reset_maintenance_defaults":
+                data.pop("maintenance_defaults", None)
             elif action == "add":
                 data["extruders"].append(self.component(request.get("name"), 0, now))
             else:
@@ -221,7 +289,11 @@ class ExtruderRegistry:
                         if original != component["hours"]:
                             raise ValueError("Lifetime updated while editing. Close and reopen the editor to review it.")
                         gear = component["tasks"]["feed_gear"]
-                        gear["baseline_hours"] += hours - component["hours"]
+                        # A lifetime correction must preserve the amount already
+                        # consumed since a recorded service. With no service
+                        # history, the full lifetime remains the service usage.
+                        if gear.get("history"):
+                            gear["baseline_hours"] += hours - component["hours"]
                         component["hours"] = hours
                     component["name"] = name.strip()
                 elif action in ("interval", "service"):
@@ -235,7 +307,7 @@ class ExtruderRegistry:
                     else:
                         interval = request.get("interval")
                         if task == "feed_gear":
-                            interval = decimal_number(interval)
+                            interval = None if interval is None else decimal_number(interval)
                             valid = True
                         else:
                             valid = interval is None or type(interval) is int and 1 <= interval <= 120
@@ -255,17 +327,32 @@ class ExtruderRegistry:
                 cutoffs.setdefault(self.proposal["printer"], self.proposal["cutoff"])
             return cutoffs
 
-    def refresh_activity(self, printer):
+    def refresh_activity(self, printer, *, address=None):
         now = time.time()
+        today = datetime.date.fromtimestamp(now).isoformat()
         with self.lock:
+            data = self.read().get(printer)
+            if data is None:
+                return
+            saved = data.get("activity", {})
+            if saved.get("calculation_date") == today:
+                return
             last = self.activity.get(printer)
-            if last and now - last[0] < (3600 if "months" in last[1] else 300):
+            if last and now - last[0] < 300:
                 return
         try:
-            result = recent_print_usage(printer, now)
+            result = recent_print_usage(address if address is not None else printer, now)
+            result.update(calculation_date=today, calculated_at=now)
         except (OSError, ValueError, KeyError, TypeError) as exc:
-            result = {"error": str(exc)}
+            with self.lock:
+                self.activity[printer] = (now, {**saved, "error": str(exc)})
+            return
         with self.lock:
+            printers = self.read()
+            if printer not in printers:
+                return
+            printers[printer]["activity"] = result
+            self.write(printers)
             self.activity[printer] = (now, result)
 
     @staticmethod
@@ -278,7 +365,8 @@ class ExtruderRegistry:
                 assignments.pop(event["slot"], None)
         return assignments
 
-    def scan(self, printer, estimate_job):
+    def scan(self, printer, estimate_job, *, address=None):
+        transport = address if address is not None else printer
         with self.lock:
             data = self.read().get(printer)
         if data is None:
@@ -288,7 +376,7 @@ class ExtruderRegistry:
         # Keep a rolling overlap for same-second completion times. The ordered
         # checkpoint and increments are committed in the same registry write.
         jobs = sorted(
-            (job for job in history(printer, checkpoint[0] - 1, time.time())
+            (job for job in history(transport, checkpoint[0] - 1, time.time())
              if job.get("status") != "in_progress" and number(job.get("end_time"))
              and number(job.get("start_time")) and cutoff <= job["start_time"] <= job["end_time"]),
             key=lambda job: (job["end_time"], str(job["job_id"])))
@@ -298,7 +386,7 @@ class ExtruderRegistry:
             if point <= checkpoint:
                 continue
             assignments = self.assignments_for_job(data, start, end)
-            estimate = estimate_job(printer, job) if any(assignments.values()) else {}
+            estimate = estimate_job(transport, job) if any(assignments.values()) else {}
             if estimate is None:
                 raise ValueError("G-code unavailable or unsupported for job " + point[1])
             duration = job.get("print_duration")

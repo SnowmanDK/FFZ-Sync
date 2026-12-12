@@ -1,5 +1,34 @@
 # FFZ Sync — Version History
 
+## 1.5.0-beta.26-diag.26 (development)
+
+- Prepare explicit hardware identity confirmation and safe registry migration.
+
+## 1.5.0-beta.25-diag.25 (development)
+
+- Corrected current activity labels and requirements to 30 completed calendar days.
+
+## 1.5.0-beta.24-diag.24 (development)
+
+- Begin model-specific maintenance profiles and physical printer isolation.
+
+## 1.5.0-beta.23-diag.23
+
+- Development version.
+
+## 1.5.0-beta.22-diag.22
+
+- Work in progress: daily persisted 30-day maintenance activity calculation.
+
+## 1.5.0-beta.21-diag.21 (Experimental)
+
+- Correct the initial Feed Motor Gear cleaning baseline for extruders without recorded service history: accumulated extruder lifetime is counted from commissioning rather than from FFZ Sync installation.
+- Preserve an existing recorded service baseline when migrating older extruder registries; lifetime corrections retain the amount consumed since a recorded service.
+- Clarify the Feed Motor Gear counter label when no service has been recorded.
+- Display elapsed and remaining calendar time in whole days, and operating-time values in hours and minutes rather than decimal hours.
+- Add regression coverage for new installations, legacy migration and manual lifetime corrections.
+- Hardware validation pending.
+
 ## 1.5.0-beta.20-diag.20 (Experimental)
 
 - Resolve Orca preset source using preset metadata when preset names omit the `@User`, `@System` or `@Orca` suffix.

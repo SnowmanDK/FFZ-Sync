@@ -5,7 +5,7 @@ p=Path(__file__).resolve().parents[1]/'FFZSync/__init__.py'
 class MaintenanceTests(unittest.TestCase):
  def setUp(self):
   self.data={'nozzles':[{'id':'a','hours':12.5,'name':'A','diameter':.25}], 'assignments':{'S1':'a'}, 'history_checkpoints':{'printer':{'last_processed_end_time':123}}}
-  self.ns=dict(math=math,re=re,time=time,_nozzle_lock=threading.RLock(),read_nozzle_registry=lambda:deepcopy(self.data),write_nozzle_registry=lambda d:setattr(self,'data',d),debug_event=lambda *a,**k:None)
+  self.ns=dict(_require_legacy_maintenance_writable=lambda:None,math=math,re=re,time=time,_nozzle_lock=threading.RLock(),read_nozzle_registry=lambda:deepcopy(self.data),write_nozzle_registry=lambda d:setattr(self,'data',d),debug_event=lambda *a,**k:None)
   exec(compile(ast.Module(body=[n for n in ast.parse(p.read_text()).body if isinstance(n,ast.FunctionDef) and n.name in {'update_nozzle_registry','_parse_decimal_input'}],type_ignores=[]),str(p),'exec'),self.ns)
  def action(self,action,**kw): return self.ns['update_nozzle_registry'](dict(action=action,id='a',**kw))
  def test_service_preserves_usage(self):
