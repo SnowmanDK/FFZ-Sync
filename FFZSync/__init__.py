@@ -342,6 +342,19 @@ def capture_print_progress_checkpoint(printer_ip, *, printer_id=None, verify_ide
         "captured_at": time.time(),
         "note": "Diagnostic only; file_position is not proven to equal executed motion"
     }
+    if printer_id is not None:
+        # Bind the observation to the actual bytes available at capture time.
+        filename_url = urllib.parse.quote(filename.lstrip("/"), safe="/")
+        cached = _live_estimate_cache.get(key, {})
+        raw = cached.get("raw") if cached.get("filename") == filename else None
+        # Never reuse a previous session digest for a new observation.
+        if size <= 30 * 1024 * 1024:
+            request = urllib.request.Request(base + "/server/files/gcodes/" + filename_url,
+                                             headers={"User-Agent": "FFZ Sync"})
+            with urllib.request.urlopen(request, timeout=4) as response:
+                raw = response.read(size + 1)
+            if len(raw) == size:
+                snapshot["gcode_sha256"] = hashlib.sha256(raw).hexdigest()
     if printer_id is not None and not verify_identity():
         raise ValueError("Printer identity changed during progress capture")
     with _progress_lock:
@@ -835,6 +848,8 @@ def _estimate_history_job(printer_ip, job, coverage=True, *, printer_id=None):
     if len(raw) > limit:
         return None
     if partial:
+        if printer_id is not None and observation.get("gcode_sha256") != hashlib.sha256(raw).hexdigest():
+            return None
         if len(raw) == observation["file_size"]:
             return estimate_gcode_prefix(raw, observation["file_position"], allow_empty=True)
         return None
