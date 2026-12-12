@@ -234,6 +234,13 @@ def scan_global_history(registry, printer_id, jobs, estimate, verify_identity):
     """
     if str(uuid.UUID(printer_id)) != printer_id:
         raise ValueError("Canonical printer UUID required")
+    saved = registry.read().get("unresolved_jobs", {}).get(printer_id, {})
+    jobs = list(jobs)
+    visible = {str(job["job_id"]) for job in jobs}
+    for jid, row in saved.items():
+        if jid not in visible and row.get("filename"):
+            jobs.append(dict(job_id=jid, start_time=row["start"], end_time=row["end"],
+                             status=row["status"], filename=row["filename"]))
     ordered = sorted((job for job in jobs if job.get("status") in
                       ("completed", "cancelled", "error")),
                      key=lambda job: (job["end_time"], str(job["job_id"])))
