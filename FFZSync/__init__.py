@@ -24,7 +24,7 @@ import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from .extruders import ExtruderRegistry, number as valid_extruder_number
 from .printer_identity import PrinterRegistry, MigrationJournal, MigrationCoordinator, maintenance_identity
-from .components import ComponentRegistry, scan_global_history
+from .components import ComponentRegistry, scan_global_history, component_at
 
 PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
 # Stable, version-independent settings location outside the installed plugin folder.
@@ -839,6 +839,27 @@ def _estimate_history_job(printer_ip, job, coverage=True, *, printer_id=None):
             return estimate_gcode_prefix(raw, observation["file_position"], allow_empty=True)
         return None
     return estimate_multitool_extrusion(raw.decode("utf-8", "replace"))
+
+
+def _global_live_extruder_tools(printer_id, tools):
+    if not tools:
+        return {}
+    cached = _live_estimate_cache.get(printer_id, {})
+    start = cached.get("estimated_start")
+    if start is None:
+        return {}
+    data = _component_registry.read()
+    end = time.time()
+    result = {}
+    for slot, tool in tools.items():
+        position = "extruder:" + slot
+        if any(event["printer_id"] == printer_id and event["position"] == position
+               and start < event["time"] <= end for event in data["assignment_history"]):
+            continue
+        cid = component_at(data, printer_id, slot, "extruder", start)
+        if cid and data["assignments"].get(printer_id, {}).get(position) == cid:
+            result[cid] = tool["estimated_hours"]
+    return result
 
 
 def _live_extruder_tools(printer_ip, tools):
@@ -2872,7 +2893,8 @@ def run_background_bridge(capability):
             except (OSError, ValueError, KeyError, TypeError):
                 status_update["live_nozzle_tools"] = {}
         try:
-            status_update["live_extruder_tools"] = {} if locals().get("live_display_uuid") else _live_extruder_tools(printer_ip, status_update["live_nozzle_tools"])
+            status_update["live_extruder_tools"] = (_global_live_extruder_tools(live_key, status_update["live_nozzle_tools"])
+                if locals().get("live_display_uuid") else _live_extruder_tools(printer_ip, status_update["live_nozzle_tools"]))
         except (OSError, ValueError):
             status_update["live_extruder_tools"] = {}
         try:
