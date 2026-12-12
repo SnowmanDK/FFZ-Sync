@@ -221,6 +221,7 @@ def account_print_job(registry, printer_id, job_id, start, end, seconds_by_tool)
             raise ValueError("Printer component migration required")
         for kind in ("nozzle", "extruder"):
             data = record_component_job(data, printer_id, kind, job_id, start, end, hours)
+        data.get("unresolved_jobs", {}).get(printer_id, {}).pop(job_id, None)
         return data
     return registry.update(apply)
 
@@ -260,7 +261,16 @@ def scan_global_history(registry, printer_id, jobs, estimate, verify_identity):
             raise ValueError("Printer identity changed during history scan")
         durations = estimate(job)
         if job["status"] != "completed" and not durations:
-            raise ValueError("Interrupted job requires verified progress evidence")
+            if not verify_identity():
+                raise ValueError("Printer identity changed during history scan")
+            def defer(data):
+                pending = data.setdefault("unresolved_jobs", {}).setdefault(printer_id, {})
+                pending[jid] = {"start": start, "end": end, "status": job["status"],
+                                "filename": job.get("filename"),
+                                "reason": "missing_verified_progress"}
+                return data
+            registry.update(defer)
+            continue
         if durations is None:
             raise ValueError("Job duration unavailable")
         if not verify_identity():
