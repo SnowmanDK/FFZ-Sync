@@ -898,6 +898,8 @@ def _scan_migrated_component_history(address):
         return current.get("status") == "ready" and current.get("printer_id") == pid
     jobs = _maintenance_moonraker_request(address, "/server/history/list?limit=50")["result"]["jobs"]
     def estimate(job):
+        if job["status"] != "completed" and not interrupted_checkpoint(pid, job):
+            return None
         result = _estimate_history_job(address, job, printer_id=pid)
         return None if result is None else {tool: value[0] for tool, value in result.items()}
     if not verify():
