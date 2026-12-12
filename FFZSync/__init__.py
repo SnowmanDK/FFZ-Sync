@@ -2819,10 +2819,12 @@ def run_background_bridge(capability):
                         return current.get("status") == "ready" and current.get("printer_id") == pid
                     active = capture_print_progress_checkpoint(printer_ip, printer_id=pid,
                         verify_identity=verify_progress_identity)
-                    # Do not publish through the legacy IP-keyed display path.
-                    live_display = {}
-                    live_display_host = None
+                    cached = _live_estimate_cache.get(pid, {})
+                    live_display = cached.get("tools", {}) if active and cached.get("valid") and cached.get("session") == _checkpoint_sessions.get(pid, {}).get("session") else {}
+                    live_display_host = printer_ip
+                    live_display_uuid = pid
                 else:
+                    live_display_uuid = None
                     active = capture_print_progress_checkpoint(printer_ip)
                     cached = _live_estimate_cache.get(printer_ip, {})
                     live_display = cached.get("tools", {}) if active and cached.get("valid") and cached.get("session") == _checkpoint_sessions.get(printer_ip, {}).get("session") else {}
@@ -2858,9 +2860,19 @@ def run_background_bridge(capability):
                 run_background_bridge._last_nozzle_error = error
             else:
                 run_background_bridge._last_nozzle_error = None
-        status_update["live_nozzle_tools"] = live_display if status_update.get("status") == "Connected" and live_display_host == printer_ip and printer_ip in _live_estimate_cache else {}
+        live_key = locals().get("live_display_uuid") or printer_ip
+        status_update["live_nozzle_tools"] = live_display if status_update.get("status") == "Connected" and live_display_host == printer_ip and live_key in _live_estimate_cache else {}
+        if locals().get("live_display_uuid"):
+            try:
+                current = maintenance_identity(_printer_registry, printer_ip,
+                    _maintenance_moonraker_request, _component_registry,
+                    MigrationJournal(USER_CONFIG_DIR)) if status_update.get("live_nozzle_tools") else {}
+                if current.get("status") != "ready" or current.get("printer_id") != live_key:
+                    status_update["live_nozzle_tools"] = {}
+            except (OSError, ValueError, KeyError, TypeError):
+                status_update["live_nozzle_tools"] = {}
         try:
-            status_update["live_extruder_tools"] = _live_extruder_tools(printer_ip, status_update["live_nozzle_tools"])
+            status_update["live_extruder_tools"] = {} if locals().get("live_display_uuid") else _live_extruder_tools(printer_ip, status_update["live_nozzle_tools"])
         except (OSError, ValueError):
             status_update["live_extruder_tools"] = {}
         try:
