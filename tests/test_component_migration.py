@@ -300,3 +300,22 @@ class ComponentMigrationTests(unittest.TestCase):
             self.assertEqual(components.scan_global_history(registry, self.pid, [job],
                 lambda _: self.fail("Already accounted"), lambda: True), 0)
             self.assertEqual(registry.read()["components"]["n1"]["hours"], 43)
+
+
+    def test_interrupted_global_history_requires_progress(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            registry = components.ComponentRegistry(directory)
+            registry.write(self.migrate())
+            job = dict(job_id="partial", start_time=10, end_time=3610, status="cancelled")
+            before = registry.read()
+            for estimate in (None, {}):
+                with self.assertRaisesRegex(ValueError, "verified progress"):
+                    components.scan_global_history(registry, self.pid, [job],
+                        lambda _: estimate, lambda: True)
+                self.assertEqual(registry.read(), before)
+            self.assertEqual(components.scan_global_history(registry, self.pid, [job],
+                lambda _: {0: 1800}, lambda: True), 1)
+            self.assertEqual(registry.read()["components"]["n1"]["hours"], 42.5)
+            self.assertEqual(components.scan_global_history(registry, self.pid, [job],
+                lambda _: self.fail("Duplicate interrupted job"), lambda: True), 0)
