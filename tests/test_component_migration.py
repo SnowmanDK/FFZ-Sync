@@ -310,12 +310,13 @@ class ComponentMigrationTests(unittest.TestCase):
             job = dict(job_id="partial", start_time=10, end_time=3610, status="cancelled")
             before = registry.read()
             for estimate in (None, {}):
-                with self.assertRaisesRegex(ValueError, "verified progress"):
-                    components.scan_global_history(registry, self.pid, [job],
-                        lambda _: estimate, lambda: True)
-                self.assertEqual(registry.read(), before)
+                self.assertEqual(components.scan_global_history(registry, self.pid, [job],
+                    lambda _: estimate, lambda: True), 0)
+                self.assertEqual(registry.read()["components"], before["components"])
+                self.assertIn("partial", registry.read()["unresolved_jobs"][self.pid])
             self.assertEqual(components.scan_global_history(registry, self.pid, [job],
                 lambda _: {0: 1800}, lambda: True), 1)
             self.assertEqual(registry.read()["components"]["n1"]["hours"], 42.5)
+            self.assertNotIn("partial", registry.read()["unresolved_jobs"][self.pid])
             self.assertEqual(components.scan_global_history(registry, self.pid, [job],
                 lambda _: self.fail("Duplicate interrupted job"), lambda: True), 0)
