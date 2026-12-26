@@ -255,7 +255,6 @@ This release is experimental and has several known limitations.
 - The first-install history checkpoint issue found in diag.17 was fixed in diag.18 and verified on a clean Creator 5 Pro installation. Existing installations with previously blocked or manually edited checkpoints may still need individual investigation; see [Known Issues](KNOWN_ISSUES.md).
 - Spoolman Test Connection may report a false network permission error even when URL verification, filament retrieval and synchronization work.
 - A configurable printer commissioning date has not yet been implemented.
-- Initial Feed Motor Gear maintenance calculations may not correctly reflect extruder operating hours accumulated before FFZ Sync was installed.
 - Physical nozzle replacements cannot be detected automatically.
 - G-code-based operating hours are estimates, not direct measurements.
 - Missing historical information may affect usage calculations.
@@ -267,7 +266,7 @@ The first-install history baseline fix was implemented in diag.18. Other mainten
 
 ### Validation on the Creator 5 Pro
 
-Clean-install testing with Orca Slicer 2.5.3 verified plugin activation, component-only operation, Spoolman setup, manual synchronization, Auto Apply, spool weight editing, nozzle assignment and service history, and live nozzle and extruder estimates. The diag.18 first-install history baseline fix was verified on the Creator 5 Pro. Diag.20 hardware tests verified preservation of existing startup profiles, nearest branded nozzle-diameter fallback, restoration of an exact nozzle profile, Generic PETG System selection and Nylon-to-Generic PA fallback. The initial Feed Motor Gear baseline and Spoolman Test Connection issues remain unresolved. These results do not establish compatibility with other printer models or all print scenarios.
+Clean-install testing with Orca Slicer 2.5.3 verified plugin activation, component-only operation, Spoolman setup, manual synchronization, Auto Apply, spool weight editing, nozzle assignment and service history, and live nozzle and extruder estimates. The diag.18 first-install history baseline fix was verified on the Creator 5 Pro. Diag.20 hardware tests verified preservation of existing startup profiles, nearest branded nozzle-diameter fallback, restoration of an exact nozzle profile, Generic PETG System selection and Nylon-to-Generic PA fallback. These were earlier hardware tests. The Feed Motor Gear baseline correction in diag.26 is covered by regression tests and awaits hardware validation. The Spoolman Test Connection issue remains open. These results do not establish compatibility with other printer models or all print scenarios.
 
 ## Configuration and Data Storage
 

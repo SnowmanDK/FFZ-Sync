@@ -45,19 +45,9 @@ A configurable printer commissioning date has not been implemented.
 
 ## 2. Feed Motor Gear Maintenance Baseline
 
-**Status:** Known issue — unresolved
+**Status:** Corrected in diag.26 development. Hardware validation is pending.
 
-The Feed Motor Gear maintenance interval is based on 3,000 operating hours.
-
-For extruders that were already in use before FFZ Sync was installed, the initial maintenance calculation may not correctly reflect previously accumulated lifetime hours.
-
-For example, an extruder with 1,000 existing operating hours should have consumed approximately 33.3% of its initial 3,000-hour maintenance interval, assuming no previous gear service.
-
-The current implementation may not correctly represent this initial usage. In the clean-install test, entering 274.95 total printer hours and distributing them equally across four extruders produced 68.7375 lifetime hours per extruder, but the initial Feed Motor Gear usage since service remained zero.
-
-**Workaround:** Consider the extruder's actual operating lifetime when determining whether maintenance is required. Do not rely exclusively on the displayed maintenance percentage.
-
-**Planned improvement:** Establish an appropriate initial service baseline from the recorded extruder lifetime while preserving independent service records and manual lifetime corrections.
+The Feed Motor Gear interval uses the extruder's recorded lifetime until the first recorded gear service. A migrated extruder with 1,000 operating hours and no recorded service has consumed about 33.3% of a 3,000-hour interval. Recorded service history and its lifetime baseline are preserved during migration.
 
 ---
 
@@ -320,7 +310,7 @@ The following maintenance improvements were originally planned for diag.18 but r
 - Improved automatic fan maintenance interval calculation.
 - Historical printer lifetime integration.
 - Protection against double-counting manually entered and subsequently tracked printer hours.
-- Correct initial Feed Motor Gear maintenance baseline.
+- Verify the corrected Feed Motor Gear maintenance baseline on a physical printer.
 - Improved distinction between component lifetime, usage since service and usage since tracking began.
 - Additional regression tests for maintenance calculations and independent service records.
 - Clearer guidance for decimal operating-hour input.

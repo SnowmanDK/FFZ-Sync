@@ -153,8 +153,8 @@ class ExtruderRegistry:
             raise ValueError("Invalid extruder registry")
         return data["printers"]
 
-    def read(self):
-        printers = self.read_raw()
+    @staticmethod
+    def normalize_feed_gear_baselines(printers):
         migrated = False
         for printer_data in printers.values():
             for component in printer_data.get("extruders", []):
@@ -167,8 +167,17 @@ class ExtruderRegistry:
                     gear["baseline_hours"] = 0
                 gear["baseline_version"] = 2
                 migrated = True
-        if migrated:
+        return migrated
+
+    def read(self):
+        printers = self.read_raw()
+        if self.normalize_feed_gear_baselines(printers):
             self.write(printers)
+        return printers
+
+    def migration_snapshot(self):
+        printers = self.read_raw()
+        self.normalize_feed_gear_baselines(printers)
         return printers
 
     def write(self, printers):

@@ -58,6 +58,8 @@ class MaintenanceCutoverTests(unittest.TestCase):
                                     "time": 100, "printer_ip": self.active_address}],
         })
         extruder = plugin._extruders.component("Original", 1200, 100)
+        extruder["tasks"]["feed_gear"].update(baseline_hours=1200)
+        extruder["tasks"]["feed_gear"].pop("baseline_version")
         plugin._extruders.write({self.active_address: {
             "reference": {"time": 100}, "extruders": [extruder],
             "assignments": {"S1": extruder["id"]},
@@ -77,6 +79,8 @@ class MaintenanceCutoverTests(unittest.TestCase):
             "action": "record_service", "id": "nozzle", "printer_id": pid,
         })["nozzles"][0]
         self.assertEqual(nozzle["service_baseline_hours"], 42)
+        gear = plugin._component_registry.read()["components"][extruder["id"]]["tasks"]["feed_gear"]
+        self.assertEqual(gear["baseline_hours"], 0)
         view = plugin._update_global_extruders(self.active_address, pid, {
             "action": "service", "id": extruder["id"], "task": "feed_gear",
         })

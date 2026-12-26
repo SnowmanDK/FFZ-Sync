@@ -251,7 +251,7 @@ def _maintenance_migration_coordinator():
         (_printer_registry.lock, _nozzle_lock, _extruders.lock, _component_registry.lock),
         {"printer_registry": _printer_registry.read,
          "nozzles": read_nozzle_registry_raw,
-         "extruders": _extruders.read_raw,
+         "extruders": _extruders.migration_snapshot,
          "components": _component_registry.read},
         {"printer_registry": _printer_registry._write,
          "nozzles": write_nozzle_registry,
