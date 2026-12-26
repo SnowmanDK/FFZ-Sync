@@ -147,14 +147,17 @@ class ExtruderTests(unittest.TestCase):
         self.assertEqual(item["tasks"]["feed_gear"]["baseline_hours"], 300.5)
 
     def test_auto_intervals_include_idle_days_and_paginate(self):
-        midnight = extruders.datetime.datetime.combine(extruders.datetime.date.fromtimestamp(self.now), extruders.datetime.time.min).timestamp()
-        boundary = midnight - extruders.WINDOW
+        today = extruders.datetime.date.fromtimestamp(self.now)
+        first_day = today - extruders.datetime.timedelta(days=30)
+        days = [extruders.datetime.datetime.combine(
+            first_day + extruders.datetime.timedelta(days=i), extruders.datetime.time.min
+        ).timestamp() for i in range(30)]
+        boundary = days[0]
         prior = self.job("prior", boundary - 3600, boundary, duration=3600)
         for hours_per_day, expected in [(0, 9), (4.99, 9), (5, 6), (9.99, 6), (10, 3)]:
             duration = hours_per_day * 3600
-            jobs = [self.job(str(i), boundary + 1 + i * 86400,
-                             boundary + 1 + i * 86400 + duration, duration=duration)
-                    for i in range(30)] if hours_per_day else []
+            jobs = [self.job(str(i), midnight + 1, midnight + 1 + duration, duration=duration)
+                    for i, midnight in enumerate(days)] if hours_per_day else []
 
             def moonraker(_printer, _path, **params):
                 if params["limit"] == 1:

@@ -883,18 +883,45 @@ def interrupted_checkpoint(printer_ip, job):
     return max(candidates, key=lambda r:r["captured_at"], default=None)
 
 
+def _global_checkpoint_covered(row, owners, registry):
+    printer_id = owners.get(row["printer_key"])
+    if printer_id is None:
+        return False
+    captured = row["captured_at"]
+    pending = registry.get("unresolved_jobs", {}).get(printer_id, {})
+    if any(job["start"] <= captured <= job["end"] for job in pending.values()):
+        return False
+    ledger = registry.get("accounted_jobs", {}).get(printer_id, {})
+    nozzles, extruders = ledger.get("nozzle", {}), ledger.get("extruder", {})
+    job_id = row.get("moonraker_job_id")
+    shared = [job_id] if job_id else nozzles.keys() & extruders.keys()
+    for jid in shared:
+        nozzle, extruder = nozzles.get(jid), extruders.get(jid)
+        if nozzle and extruder and (nozzle["start"], nozzle["end"]) == (extruder["start"], extruder["end"]):
+            if nozzle["start"] <= captured <= nozzle["end"] and row.get("moonraker_job_start", nozzle["start"]) == nozzle["start"]:
+                return True
+    return False
+
+
 def cleanup_checkpoints():
-    """Only remove files whose last observation is covered by committed history."""
-    _require_legacy_maintenance_writable()
+    """Only remove diagnostic files covered by both component ledgers."""
+    if MigrationJournal(USER_CONFIG_DIR).read() is not None:
+        raise ValueError("Maintenance migration pending")
     config = normalize_config(read_persistent_config())
-    with _nozzle_lock:
-        registry = read_nozzle_registry()
-        checkpoints = {hashlib.sha256(ip.encode("utf-8")).hexdigest()[:12]: cp
-                       for ip, cp in registry.get("history_checkpoints", {}).items()}
-    extruder_checkpoints = {
-        hashlib.sha256(ip.encode("utf-8")).hexdigest()[:12]: cutoff
-        for ip, cutoff in _extruders.retention_cutoffs().items()
-    }
+    global_registry = _component_registry.read()
+    owners = {hashlib.sha256(pid.encode("utf-8")).hexdigest()[:12]: pid
+              for pid in global_registry.get("legacy_imports", {})}
+    checkpoints = {}
+    extruder_checkpoints = {}
+    if not owners:
+        with _nozzle_lock:
+            registry = read_nozzle_registry()
+            checkpoints = {hashlib.sha256(key.encode("utf-8")).hexdigest()[:12]: cp
+                           for key, cp in registry.get("history_checkpoints", {}).items()}
+        extruder_checkpoints = {
+            hashlib.sha256(key.encode("utf-8")).hexdigest()[:12]: cutoff
+            for key, cutoff in _extruders.retention_cutoffs().items()
+        }
     with _progress_lock:
         if not os.path.isdir(CHECKPOINT_HISTORY_DIR):
             return 0
@@ -910,10 +937,14 @@ def cleanup_checkpoints():
             try:
                 with open(path, encoding="utf-8") as fh:
                     rows = [json.loads(line) for line in fh]
-                safe = bool(rows) and name[6:-6] not in active and all(
-                    r["captured_at"] <= checkpoints.get(r["printer_key"], {}).get("last_processed_end_time", -1)
-                    and r["captured_at"] <= extruder_checkpoints.get(r["printer_key"], float("inf"))
-                    for r in rows)
+                if rows and name[6:-6] not in active:
+                    if owners:
+                        safe = all(_global_checkpoint_covered(row, owners, global_registry) for row in rows)
+                    else:
+                        safe = all(
+                            row["captured_at"] <= checkpoints.get(row["printer_key"], {}).get("last_processed_end_time", -1)
+                            and row["captured_at"] <= extruder_checkpoints.get(row["printer_key"], float("inf"))
+                            for row in rows)
             except (OSError, ValueError, KeyError, TypeError):
                 pass
             files.append((os.path.getmtime(path), path, safe))

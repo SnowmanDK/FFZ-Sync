@@ -2,7 +2,9 @@
 
 ## 1.5.0-beta.26-diag.26 (development)
 
-- Prepare explicit hardware identity confirmation and safe registry migration.
+- Prepare explicit hardware identity confirmation and journaled component registry migration.
+- Reuse downloaded G-code for live estimates and interrupted-print checkpoints when Moonraker confirms the same active job and file revision.
+- Retain diagnostic checkpoints for unresolved jobs. Cleanup for migrated printers requires matching nozzle and extruder accounting.
 
 ## 1.5.0-beta.25-diag.25 (development)
 
