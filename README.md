@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="GPLv3 license"></a>
-  <img src="https://img.shields.io/badge/version-1.5.0--beta.20--diag.20-orange" alt="Version 1.5.0-beta.20-diag.20">
+  <img src="https://img.shields.io/badge/version-1.5.0--beta.23--diag.23-orange" alt="Version 1.5.0-beta.20-diag.20">
   <img src="https://img.shields.io/badge/status-experimental-orange" alt="Experimental status">
 </p>
 
@@ -199,6 +199,14 @@ Physical nozzle replacements and assignments must be managed manually. FFZ Sync 
 
 Nozzle and extruder operating-hour estimates are recorded independently.
 
+### Maintenance ownership and migration (diag.26)
+
+Open **Settings → Diagnostics Display → Maintenance ownership** for the selected printer. Review the hardware match and confirm which legacy records belong to that physical printer. Review mixed legacy nozzle ownership before importing it. FFZ Sync preserves legacy source files and journals the import so an interrupted migration can resume.
+
+Nozzle Manager and Extruder Manager use the same physical component inventory. Unmount a component from its old printer before mounting it on the new printer. Its ID, lifetime, service records and prior mountings follow the component. Changing a printer's network address leaves its maintenance identity intact once FFZ Sync has access to the new address.
+
+Open **Unresolved print jobs** in Diagnostics Display to review deferred jobs and retry verification. An interrupted print requires a matching checkpoint and matching G-code content before its hours can be credited. For verified active jobs, FFZ Sync shares one G-code download between checkpoint hashing and live estimates while Moonraker reports the same file revision. It reads the file again when revision verification is unavailable.
+
 ### Usage Estimation
 
 Nozzle usage estimates are based on available G-code, Moonraker history and recorded physical component assignments.
@@ -243,11 +251,10 @@ In the initial extruder setup, pressing Enter saves the entered value immediatel
 
 This release is experimental and has several known limitations.
 
-- Automatic fan maintenance intervals require at least 90 days of Moonraker history; manual intervals can be used when automatic calculation is unavailable.
+- Automatic fan maintenance intervals require at least 30 days of Moonraker history; manual intervals can be used when automatic calculation is unavailable.
 - The first-install history checkpoint issue found in diag.17 was fixed in diag.18 and verified on a clean Creator 5 Pro installation. Existing installations with previously blocked or manually edited checkpoints may still need individual investigation; see [Known Issues](KNOWN_ISSUES.md).
 - Spoolman Test Connection may report a false network permission error even when URL verification, filament retrieval and synchronization work.
 - A configurable printer commissioning date has not yet been implemented.
-- Initial Feed Motor Gear maintenance calculations may not correctly reflect extruder operating hours accumulated before FFZ Sync was installed.
 - Physical nozzle replacements cannot be detected automatically.
 - G-code-based operating hours are estimates, not direct measurements.
 - Missing historical information may affect usage calculations.
@@ -259,7 +266,7 @@ The first-install history baseline fix was implemented in diag.18. Other mainten
 
 ### Validation on the Creator 5 Pro
 
-Clean-install testing with Orca Slicer 2.5.3 verified plugin activation, component-only operation, Spoolman setup, manual synchronization, Auto Apply, spool weight editing, nozzle assignment and service history, and live nozzle and extruder estimates. The diag.18 first-install history baseline fix was verified on the Creator 5 Pro. Diag.20 hardware tests verified preservation of existing startup profiles, nearest branded nozzle-diameter fallback, restoration of an exact nozzle profile, Generic PETG System selection and Nylon-to-Generic PA fallback. The initial Feed Motor Gear baseline and Spoolman Test Connection issues remain unresolved. These results do not establish compatibility with other printer models or all print scenarios.
+Clean-install testing with Orca Slicer 2.5.3 verified plugin activation, component-only operation, Spoolman setup, manual synchronization, Auto Apply, spool weight editing, nozzle assignment and service history, and live nozzle and extruder estimates. The diag.18 first-install history baseline fix was verified on the Creator 5 Pro. Diag.20 hardware tests verified preservation of existing startup profiles, nearest branded nozzle-diameter fallback, restoration of an exact nozzle profile, Generic PETG System selection and Nylon-to-Generic PA fallback. These were earlier hardware tests. The Feed Motor Gear baseline correction in diag.26 is covered by regression tests and awaits hardware validation. The Spoolman Test Connection issue remains open. These results do not establish compatibility with other printer models or all print scenarios.
 
 ## Configuration and Data Storage
 
@@ -306,7 +313,7 @@ Community contributions, pull requests and independent forks are welcome under t
 
 **Experimental public beta**
 
-Current version: **1.5.0-beta.20-diag.20**
+Current version: **1.5.0-beta.26-diag.26**
 
 Development by the original author continues on a low-activity basis as time permits. There is no fixed release schedule, and response times or future support cannot be guaranteed.
 

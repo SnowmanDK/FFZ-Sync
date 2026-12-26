@@ -1,9 +1,11 @@
 import math
+import copy
+import datetime
 # /// script
 # [tool.orcaslicer.plugin]
 # name = "FFZ Sync"
 # description = "Automatic pairing of filament profiles based on AFC lane data with integrated config UI"
-# version = "1.5.0-beta.20-diag.20"
+# version = "1.5.0-beta.26-diag.26"
 # ///
 
 import orca
@@ -22,7 +24,12 @@ import secrets
 import hashlib
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from .extruders import ExtruderRegistry, number as valid_extruder_number
+from .extruders import ExtruderRegistry, moonraker, recent_print_usage, number as valid_extruder_number
+from .printer_identity import (PrinterRegistry, MigrationJournal, MigrationCoordinator,
+                               maintenance_identity, read_hardware_identity)
+from .components import (ComponentRegistry, scan_global_history, component_at,
+                         assign_component, unmount_component, set_stock_status)
+from .component_migration import legacy_nozzle_view, legacy_extruder_view, import_from_readers
 
 PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
 # Stable, version-independent settings location outside the installed plugin folder.
@@ -38,11 +45,15 @@ PRINT_PROGRESS_PENDING_PATH = os.path.join(USER_CONFIG_DIR, ".print_progress_che
 CHECKPOINT_HISTORY_DIR = os.path.join(USER_CONFIG_DIR, "Diagnostics", "checkpoints")
 _checkpoint_sessions = {}
 _live_estimate_cache = {}
+_global_activity_failures = {}
+_global_history_lock = threading.RLock()
 
 _progress_lock = threading.RLock()
 _nozzle_lock = threading.RLock()
 _extruders = ExtruderRegistry(USER_CONFIG_DIR)
-PLUGIN_VERSION = "1.5.0-beta.20-diag.20"
+_printer_registry = PrinterRegistry(USER_CONFIG_DIR)
+_component_registry = ComponentRegistry(USER_CONFIG_DIR)
+PLUGIN_VERSION = "1.5.0-beta.26-diag.26"
 # Hosts captured when permissions are requested; saving a new host does not grant access.
 _declared_http_hosts = set()
 SETTINGS_SCHEMA_VERSION = 1
@@ -175,16 +186,25 @@ def debug_event(level, event, **details):
 
 
 
-def read_nozzle_registry():
-    """Nozzle inventory is independent of Orca global config and filament settings."""
+def read_nozzle_registry_raw():
+    """Strict snapshot reader for migration; never treat corruption as empty."""
     try:
         with open(NOZZLE_REGISTRY_PATH, "r", encoding="utf-8") as fh:
             data = json.load(fh)
-        if isinstance(data, dict) and isinstance(data.get("nozzles"), list) and isinstance(data.get("assignments"), dict):
-            return data
+    except FileNotFoundError:
+        return {"schema_version": 1, "nozzles": [], "assignments": {}}
+    if not (isinstance(data, dict) and isinstance(data.get("nozzles"), list)
+            and isinstance(data.get("assignments"), dict)):
+        raise ValueError("Invalid nozzle registry")
+    return data
+
+
+def read_nozzle_registry():
+    """Preserve existing inventory display behavior outside migration."""
+    try:
+        return read_nozzle_registry_raw()
     except (OSError, ValueError):
-        pass
-    return {"schema_version": 1, "nozzles": [], "assignments": {}}
+        return {"schema_version": 1, "nozzles": [], "assignments": {}}
 
 
 def write_nozzle_registry(data):
@@ -224,16 +244,28 @@ def write_nozzle_registry(data):
             time.sleep(0.10 * (attempt + 1))
 
 
-def _append_progress_diagnostic(printer_ip, snapshot):
-    """Append each successful progress snapshot to one JSONL file per observed print.
+def _maintenance_migration_coordinator():
+    """Bind the on-disk registries to the journaled migration coordinator."""
+    return MigrationCoordinator(
+        MigrationJournal(USER_CONFIG_DIR),
+        (_printer_registry.lock, _nozzle_lock, _extruders.lock, _component_registry.lock),
+        {"printer_registry": _printer_registry.read,
+         "nozzles": read_nozzle_registry_raw,
+         "extruders": _extruders.migration_snapshot,
+         "components": _component_registry.read},
+        {"printer_registry": _printer_registry._write,
+         "nozzles": write_nozzle_registry,
+         "extruders": _extruders.write,
+         "components": _component_registry.write},
+    )
 
-    Sessions are detected from filename, progress/elapsed-time resets and inactivity.
-    This is best-effort diagnostic telemetry, not proof of executed G-code.
-    """
+
+def _progress_session(key, snapshot):
+    """Track a contiguous observation of a print."""
     now = snapshot["captured_at"]
     duration = snapshot.get("print_duration")
     progress = snapshot.get("progress")
-    previous = _checkpoint_sessions.get(printer_ip)
+    previous = _checkpoint_sessions.get(key)
     restart = previous is None or previous["filename"] != snapshot["filename"]
     if not restart and isinstance(duration, (int, float)) and isinstance(previous["duration"], (int, float)):
         restart = duration + 5 < previous["duration"]
@@ -241,17 +273,36 @@ def _append_progress_diagnostic(printer_ip, snapshot):
         restart = progress + 0.05 < previous["progress"]
     if not restart and now - previous["last_seen"] > 600:
         restart = True  # Ambiguous after a long outage: start a new diagnostic segment.
+    if not restart and snapshot.get("moonraker_job_id"):
+        restart = (snapshot["moonraker_job_id"], snapshot["moonraker_job_start"]) != previous.get("job")
+    if not restart and "file_size" in previous:
+        elapsed = snapshot.get("total_duration")
+        previous_elapsed = previous["total_duration"]
+        restart = (snapshot["file_size"] != previous["file_size"] or
+                   snapshot["file_position"] < previous["file_position"] or
+                   (isinstance(elapsed, (int, float)) and
+                    isinstance(previous_elapsed, (int, float)) and elapsed < previous_elapsed))
     if restart:
-        import datetime
         stamp = datetime.datetime.fromtimestamp(now, datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        key = hashlib.sha256((printer_ip + "\0" + snapshot["filename"]).encode("utf-8")).hexdigest()[:12]
-        session = stamp + "_" + key + "_" + secrets.token_hex(3)
+        digest = hashlib.sha256((key + "\0" + snapshot["filename"]).encode("utf-8")).hexdigest()[:12]
+        session = stamp + "_" + digest + "_" + secrets.token_hex(3)
         previous = {"filename": snapshot["filename"], "session": session,
                     "duration": None, "progress": None, "last_seen": now,
                     "last_signature": None}
-        _checkpoint_sessions[printer_ip] = previous
+        _checkpoint_sessions[key] = previous
+    previous.update(duration=duration, progress=progress, last_seen=now,
+                    file_size=snapshot["file_size"], file_position=snapshot["file_position"],
+                    total_duration=snapshot.get("total_duration"))
+    if snapshot.get("moonraker_job_id"):
+        previous["job"] = snapshot["moonraker_job_id"], snapshot["moonraker_job_start"]
+    return previous
+
+
+def _append_progress_diagnostic(key, snapshot, previous):
+    """Append one JSONL entry per distinct observation."""
     signature = (snapshot["file_position"], snapshot.get("channel"),
-                 snapshot.get("print_duration"), snapshot.get("filament_used"))
+                 snapshot.get("print_duration"), snapshot.get("filament_used"),
+                 snapshot.get("gcode_sha256"))
     if signature == previous["last_signature"]:
         previous["last_seen"] = now
         return
@@ -259,24 +310,101 @@ def _append_progress_diagnostic(printer_ip, snapshot):
     path = os.path.join(CHECKPOINT_HISTORY_DIR, "print_" + previous["session"] + ".jsonl")
     entry = dict(snapshot)
     entry["session_id"] = previous["session"]
-    entry["printer_key"] = hashlib.sha256(printer_ip.encode("utf-8")).hexdigest()[:12]
+    entry["printer_key"] = hashlib.sha256(key.encode("utf-8")).hexdigest()[:12]
     entry["schema_version"] = 1
     # Bound the diagnostic file size. Never interfere with printer control.
     if os.path.exists(path) and os.path.getsize(path) >= 5 * 1024 * 1024:
         return
     with open(path, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n")
-    previous.update(duration=duration, progress=progress, last_seen=now,
-                    last_signature=signature)
+    previous["last_signature"] = signature
 
 
-def capture_print_progress_checkpoint(printer_ip):
+def _live_session_cache(key, session, snapshot):
+    sid = session["session"]
+    cached = _live_estimate_cache.get(key)
+    if not cached or cached["session"] != sid:
+        # Keep at most one bounded G-code cache.
+        _live_estimate_cache.clear()
+        cached = {"session": sid, "filename": snapshot["filename"],
+                  "first_seen": snapshot["captured_at"], "raw": None,
+                  "last_position": None, "last_attempt": -1e9}
+        _live_estimate_cache[key] = cached
+    return cached
+
+
+def _checkpoint_file_revision(printer_ip, filename, size):
+    directory, _, basename = filename.lstrip("/").rpartition("/")
+    path = "gcodes/" + directory if directory else "gcodes"
+    result = moonraker(printer_ip, "/server/files/directory", path=path)
+    for entry in result.get("files", []):
+        if entry.get("filename") == basename:
+            modified = entry.get("modified")
+            if entry.get("size") == size and type(modified) in (float, int) and math.isfinite(modified) and modified > 0:
+                return modified
+    return None
+
+
+def _checkpoint_active_job(printer_ip, filename):
+    result = moonraker(printer_ip, "/server/history/list", limit=1, order="desc")
+    jobs = result.get("jobs", [])
+    if jobs:
+        job = jobs[0]
+        if (job.get("filename") == filename and job.get("status") == "in_progress"
+                and job.get("job_id") and type(job.get("start_time")) in (float, int)
+                and math.isfinite(job["start_time"])):
+            return str(job["job_id"]), job["start_time"]
+    return None
+
+
+def _verify_checkpoint_gcode(printer_ip, snapshot, session, cached):
+    size = snapshot["file_size"]
+    if session.get("gcode_changed") or size > 30 * 1024 * 1024:
+        return
+    filename = snapshot["filename"]
+    try:
+        revision = _checkpoint_file_revision(printer_ip, filename, size)
+    except (OSError, ValueError):
+        revision = None
+    if (revision is not None and snapshot.get("moonraker_job_id")
+            and revision == cached.get("file_revision")):
+        return cached["gcode_sha256"]
+
+    url = urllib.parse.quote(filename.lstrip("/"), safe="/")
+    request = urllib.request.Request("http://" + printer_ip + ":7125/server/files/gcodes/" + url,
+                                     headers={"User-Agent": "FFZ Sync", "Cache-Control": "no-cache"})
+    with urllib.request.urlopen(request, timeout=4) as response:
+        raw = response.read(size + 1)
+    if snapshot.get("moonraker_job_id") and _checkpoint_active_job(printer_ip, filename) != (
+            snapshot["moonraker_job_id"], snapshot["moonraker_job_start"]):
+        return
+    if revision is not None and revision != _checkpoint_file_revision(printer_ip, filename, size):
+        session["gcode_changed"] = True
+        return
+    if len(raw) != size:
+        session["gcode_changed"] = True
+        return
+    digest = cached["gcode_sha256"] if raw == cached["raw"] else hashlib.sha256(raw).hexdigest()
+    if session.get("gcode_sha256", digest) != digest:
+        session["gcode_changed"] = True
+        return
+    session["gcode_sha256"] = digest
+    cached.update(raw=raw, gcode_sha256=digest, file_revision=revision)
+    return digest
+
+
+def capture_print_progress_checkpoint(printer_ip, *, printer_id=None, verify_identity=None):
     """Persist progress snapshots for provisional and interrupted-job estimates.
 
     Snapshots persist independently of the nozzle registry, so an Orca shutdown
     or printer outage cannot accidentally alter permanent usage counters.
     The last printing snapshot is retained when the printer returns to standby.
     """
+    if printer_id is None:
+        _require_legacy_maintenance_writable()
+    elif verify_identity is None or not verify_identity():
+        raise ValueError("Unverified progress identity")
+    key = printer_id if printer_id is not None else printer_ip
     base = "http://" + printer_ip + ":7125"
     query = "/printer/objects/query?virtual_sdcard&print_stats"
     request = urllib.request.Request(base + query, headers={"User-Agent": "FFZ Sync"})
@@ -285,9 +413,10 @@ def capture_print_progress_checkpoint(printer_ip):
     sd = status.get("virtual_sdcard", {})
     stats = status.get("print_stats", {})
     if stats.get("state") == "paused":
-        return _checkpoint_sessions.get(printer_ip, {}).get("filename") == stats.get("filename")
+        return _checkpoint_sessions.get(key, {}).get("filename") == stats.get("filename")
     if stats.get("state") != "printing" or sd.get("is_active") is not True:
-        _checkpoint_sessions.pop(printer_ip, None)
+        _checkpoint_sessions.pop(key, None)
+        _live_estimate_cache.pop(key, None)
         return False
     filename = stats.get("filename")
     position = sd.get("file_position")
@@ -308,7 +437,29 @@ def capture_print_progress_checkpoint(printer_ip):
         "captured_at": time.time(),
         "note": "Diagnostic only; file_position is not proven to equal executed motion"
     }
+    if printer_id is not None:
+        try:
+            job = _checkpoint_active_job(printer_ip, filename)
+        except (OSError, ValueError):
+            job = None
+        if job:
+            snapshot["moonraker_job_id"], snapshot["moonraker_job_start"] = job
     with _progress_lock:
+        session = _progress_session(key, snapshot)
+        if printer_id is not None:
+            cached = _live_session_cache(key, session, snapshot)
+            try:
+                digest = _verify_checkpoint_gcode(printer_ip, snapshot, session, cached)
+                if digest:
+                    snapshot["gcode_sha256"] = digest
+            except (OSError, ValueError):
+                cached["valid"] = False
+            if not snapshot.get("gcode_sha256"):
+                cached.update(valid=False, last_position=None)
+            if not verify_identity():
+                _checkpoint_sessions.pop(key, None)
+                _live_estimate_cache.pop(key, None)
+                raise ValueError("Printer identity changed during progress capture")
         try:
             with open(PRINT_PROGRESS_PATH, "r", encoding="utf-8") as fh:
                 document = json.load(fh)
@@ -316,7 +467,7 @@ def capture_print_progress_checkpoint(printer_ip):
                 document = {}
         except (OSError, ValueError):
             document = {}
-        document[printer_ip] = snapshot
+        document[key] = snapshot
         os.makedirs(USER_CONFIG_DIR, exist_ok=True)
         with open(PRINT_PROGRESS_PENDING_PATH, "w", encoding="utf-8") as fh:
             json.dump(document, fh, ensure_ascii=False, indent=2)
@@ -324,7 +475,7 @@ def capture_print_progress_checkpoint(printer_ip):
             os.fsync(fh.fileno())
         os.replace(PRINT_PROGRESS_PENDING_PATH, PRINT_PROGRESS_PATH)
         try:
-            _append_progress_diagnostic(printer_ip, snapshot)
+            _append_progress_diagnostic(key, snapshot, session)
         except Exception as exc:
             # Diagnostics must never interrupt existing checkpoint or nozzle logic.
             kind = type(exc).__name__
@@ -334,8 +485,11 @@ def capture_print_progress_checkpoint(printer_ip):
         else:
             _append_progress_diagnostic._last_error = None
     try:
-        capture_live_nozzle_estimate(printer_ip, snapshot)
-        cached = _live_estimate_cache.get(printer_ip)
+        if printer_id is None:
+            capture_live_nozzle_estimate(printer_ip, snapshot)
+        else:
+            capture_live_nozzle_estimate(printer_ip, snapshot, printer_id=printer_id, verify_identity=verify_identity)
+        cached = _live_estimate_cache.get(key)
         if cached and cached.get("first_seen") == snapshot["captured_at"]:
             elapsed = snapshot["total_duration"]
             if valid_extruder_number(elapsed):
@@ -414,106 +568,174 @@ def _parse_decimal_input(value):
     return float(value)
 
 
-def update_nozzle_registry(request):
+def _require_legacy_maintenance_writable():
+    """Prevent old writers from diverging after global import or interrupted migration."""
+    if MigrationJournal(USER_CONFIG_DIR).read() is not None:
+        raise ValueError("Maintenance migration pending")
+    if _component_registry.read().get("legacy_imports"):
+        raise ValueError("Legacy maintenance writes disabled after global import")
+
+
+def _apply_nozzle_edit(data, request, timestamp, owner):
     action = request.get("action")
     hours_correction = None
     assignment_change = None
     sync_nozzle_profile = False
-    with _nozzle_lock:
-        data = read_nozzle_registry()
-        nozzles = data["nozzles"]
-        assignments = data["assignments"]
-        if action == "add":
-            name = request.get("name")
-            diameter = request.get("diameter")
-            hours = request.get("hours", 0)
-            if not isinstance(name, str) or not 1 <= len(name.strip()) <= 40:
-                raise ValueError("Nozzle name must be 1-40 characters")
-            diameter = _parse_decimal_input(diameter)
-            hours = _parse_decimal_input(hours)
-            if not 0.1 <= diameter <= 2.0:
-                raise ValueError("Nozzle diameter must be 0.1-2.0 mm")
-            if not 0 <= hours:
-                raise ValueError("Invalid starting hours")
-            nozzle_id = secrets.token_hex(8)
-            nozzles.append({"id": nozzle_id, "name": name.strip(), "diameter": diameter,
-                            "hours": round(float(hours), 4)})
-        elif action == "edit":
-            nozzle = next((n for n in nozzles if n.get("id") == request.get("id")), None)
-            if nozzle is None:
-                raise ValueError("Nozzle not found")
-            name, diameter, hours = request.get("name"), request.get("diameter"), request.get("hours")
-            if not isinstance(name, str) or not 1 <= len(name.strip()) <= 40:
-                raise ValueError("Invalid nozzle name")
-            diameter = _parse_decimal_input(diameter)
-            hours = _parse_decimal_input(hours)
-            if not 0.1 <= diameter <= 2.0:
-                raise ValueError("Invalid nozzle diameter")
-            if not 0 <= hours:
-                raise ValueError("Invalid nozzle hours")
-            old_hours = float(nozzle.get("hours", 0))
-            old_diameter = float(nozzle.get("diameter", 0))
-            new_hours = round(float(hours), 4)
-            nozzle.update(name=name.strip(), diameter=diameter, hours=new_hours)
-            if (nozzle["id"] in assignments.values()
-                    and not math.isclose(old_diameter, diameter, rel_tol=0.0, abs_tol=1e-9)):
-                sync_nozzle_profile = True
-            if new_hours != old_hours:
-                hours_correction = (nozzle["id"], old_hours, new_hours)
-        elif action == "assign":
-            slot, nozzle_id = request.get("slot"), request.get("id")
-            if slot not in ("S1", "S2", "S3", "S4"):
-                raise ValueError("Invalid slot")
-            if nozzle_id is not None and not any(n.get("id") == nozzle_id for n in nozzles):
-                raise ValueError("Nozzle not found")
-            if nozzle_id is not None and any(k != slot and v == nozzle_id for k, v in assignments.items()):
-                raise ValueError("Nozzle is already mounted in another slot")
-            previous_id = assignments.get(slot)
-            if previous_id == nozzle_id:
-                # No actual assignment change: do not grow history or write/log.
-                return data
-            names_by_id = {n["id"]: n.get("name") for n in nozzles}
-            if nozzle_id is None:
-                assignments.pop(slot, None)
-            else:
-                assignments[slot] = nozzle_id
-            data.setdefault("assignment_history", []).append({"slot": slot, "nozzle_id": nozzle_id,
-                "time": time.time(), "printer_ip": active_printer_identity()[1]})
-            data["assignment_history"] = data["assignment_history"][-10000:]
-            assignment_change = {
-                "slot": slot,
-                "previous": names_by_id.get(previous_id),
-                "current": names_by_id.get(nozzle_id),
-                "previous_nozzle_id": previous_id,
-                "new_nozzle_id": nozzle_id,
-            }
-            sync_nozzle_profile = nozzle_id is not None
-        elif action in ("service_interval", "record_service"):
-            nozzle = next((n for n in nozzles if n.get("id") == request.get("id") and not n.get("archived")), None)
-            if nozzle is None:
-                raise ValueError("Nozzle not found")
-            task = request.get("task", "cold_pull")
-            if task not in ("cold_pull", "tip_cleaning"):
-                raise ValueError("Invalid maintenance task")
-            prefix = "" if task == "cold_pull" else "tip_"
-            if action == "service_interval":
-                interval = _parse_decimal_input(request.get("interval"))
-                if interval < 0:
-                    raise ValueError("Invalid service interval")
-                nozzle[prefix + "service_interval_hours"] = interval
-            else:
-                hours = float(nozzle.get("hours", 0))
-                nozzle[prefix + "service_baseline_hours"] = hours
-                nozzle.setdefault(prefix + "service_history", []).append({"time": time.time(), "hours": hours})
-        elif action == "archive":
-            nozzle_id = request.get("id")
-            nozzle = next((n for n in nozzles if n.get("id") == nozzle_id), None)
-            if nozzle is None or nozzle_id in assignments.values():
-                raise ValueError("Nozzle not found or currently mounted")
-            nozzle["archived"] = True
+    nozzles = data["nozzles"]
+    assignments = data["assignments"]
+    if action == "add":
+        name = request.get("name")
+        diameter = request.get("diameter")
+        hours = request.get("hours", 0)
+        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 40:
+            raise ValueError("Nozzle name must be 1-40 characters")
+        diameter = _parse_decimal_input(diameter)
+        hours = _parse_decimal_input(hours)
+        if not 0.1 <= diameter <= 2.0:
+            raise ValueError("Nozzle diameter must be 0.1-2.0 mm")
+        if not 0 <= hours:
+            raise ValueError("Invalid starting hours")
+        nozzle_id = secrets.token_hex(8)
+        nozzles.append({"id": nozzle_id, "name": name.strip(), "diameter": diameter,
+                        "hours": round(float(hours), 4)})
+    elif action == "edit":
+        nozzle = next((n for n in nozzles if n.get("id") == request.get("id")), None)
+        if nozzle is None:
+            raise ValueError("Nozzle not found")
+        name, diameter, hours = request.get("name"), request.get("diameter"), request.get("hours")
+        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 40:
+            raise ValueError("Invalid nozzle name")
+        diameter = _parse_decimal_input(diameter)
+        hours = _parse_decimal_input(hours)
+        if not 0.1 <= diameter <= 2.0:
+            raise ValueError("Invalid nozzle diameter")
+        if not 0 <= hours:
+            raise ValueError("Invalid nozzle hours")
+        old_hours = float(nozzle.get("hours", 0))
+        old_diameter = float(nozzle.get("diameter", 0))
+        new_hours = round(float(hours), 4)
+        nozzle.update(name=name.strip(), diameter=diameter, hours=new_hours)
+        if (nozzle["id"] in assignments.values()
+                and not math.isclose(old_diameter, diameter, rel_tol=0.0, abs_tol=1e-9)):
+            sync_nozzle_profile = True
+        if new_hours != old_hours:
+            hours_correction = (nozzle["id"], old_hours, new_hours)
+    elif action == "assign":
+        slot, nozzle_id = request.get("slot"), request.get("id")
+        if slot not in ("S1", "S2", "S3", "S4"):
+            raise ValueError("Invalid slot")
+        if nozzle_id is not None and not any(n.get("id") == nozzle_id for n in nozzles):
+            raise ValueError("Nozzle not found")
+        if nozzle_id is not None and any(k != slot and v == nozzle_id for k, v in assignments.items()):
+            raise ValueError("Nozzle is already mounted in another slot")
+        previous_id = assignments.get(slot)
+        if previous_id == nozzle_id:
+            # No actual assignment change: do not grow history or write/log.
+            return None
+        names_by_id = {n["id"]: n.get("name") for n in nozzles}
+        if nozzle_id is None:
+            assignments.pop(slot, None)
         else:
-            raise ValueError("Unsupported nozzle action")
-        write_nozzle_registry(data)
+            assignments[slot] = nozzle_id
+        data.setdefault("assignment_history", []).append({"slot": slot, "nozzle_id": nozzle_id,
+            "time": timestamp, **owner})
+        data["assignment_history"] = data["assignment_history"][-10000:]
+        assignment_change = {
+            "slot": slot,
+            "previous": names_by_id.get(previous_id),
+            "current": names_by_id.get(nozzle_id),
+            "previous_nozzle_id": previous_id,
+            "new_nozzle_id": nozzle_id,
+        }
+        sync_nozzle_profile = nozzle_id is not None
+    elif action in ("service_interval", "record_service"):
+        nozzle = next((n for n in nozzles if n.get("id") == request.get("id") and not n.get("archived")), None)
+        if nozzle is None:
+            raise ValueError("Nozzle not found")
+        task = request.get("task", "cold_pull")
+        if task not in ("cold_pull", "tip_cleaning"):
+            raise ValueError("Invalid maintenance task")
+        prefix = "" if task == "cold_pull" else "tip_"
+        if action == "service_interval":
+            interval = _parse_decimal_input(request.get("interval"))
+            if interval < 0:
+                raise ValueError("Invalid service interval")
+            nozzle[prefix + "service_interval_hours"] = interval
+        else:
+            hours = float(nozzle.get("hours", 0))
+            nozzle[prefix + "service_baseline_hours"] = hours
+            nozzle.setdefault(prefix + "service_history", []).append({"time": time.time(), "hours": hours})
+    elif action == "archive":
+        nozzle_id = request.get("id")
+        nozzle = next((n for n in nozzles if n.get("id") == nozzle_id), None)
+        if nozzle is None or nozzle_id in assignments.values():
+            raise ValueError("Nozzle not found or currently mounted")
+        nozzle["archived"] = True
+    else:
+        raise ValueError("Unsupported nozzle action")
+    return hours_correction, assignment_change, sync_nozzle_profile
+
+
+def _global_nozzle_manager_view(data, printer_id):
+    view = legacy_nozzle_view(data, printer_id)
+    if view is None:
+        raise ValueError("Confirm maintenance ownership for this printer")
+    view["printer_id"] = printer_id
+    for nozzle in view["nozzles"]:
+        nozzle["archived"] = nozzle["status"] == "retired"
+    return view
+
+
+def update_nozzle_registry(request):
+    action = request.get("action")
+    now = time.time()
+    if _component_registry.read().get("legacy_imports"):
+        address, printer_id = _selected_maintenance_printer()
+        if request.get("printer_id") != printer_id:
+            raise ValueError("Reload Nozzle Manager for the selected printer")
+        changes = None
+
+        def apply(registry):
+            nonlocal changes
+            data = _global_nozzle_manager_view(registry, printer_id)
+            changes = _apply_nozzle_edit(data, request, now, {"printer_id": printer_id})
+            if changes is None:
+                return registry
+            if action == "assign":
+                slot, nozzle_id = request["slot"], request.get("id")
+                position = "nozzle:" + slot
+                if position in registry["assignments"].get(printer_id, {}):
+                    registry = unmount_component(registry, printer_id, slot, "nozzle", now)
+                if nozzle_id is not None:
+                    registry = assign_component(registry, nozzle_id, printer_id, slot, "nozzle", now)
+            elif action == "archive":
+                registry = set_stock_status(registry, request["id"], "retired")
+            else:
+                nozzle_id = data["nozzles"][-1]["id"] if action == "add" else request["id"]
+                nozzle = next(item for item in data["nozzles"] if item["id"] == nozzle_id)
+                if action == "add":
+                    if nozzle_id in registry["components"]:
+                        raise ValueError("Duplicate component ID")
+                    nozzle.update(kind="nozzle", status="in_stock", tasks={})
+                registry["components"][nozzle_id] = nozzle
+            if _selected_maintenance_printer() != (address, printer_id):
+                raise ValueError("Selected printer changed")
+            return registry
+
+        with _printer_registry.lock:
+            data = _global_nozzle_manager_view(_component_registry.update(apply), printer_id)
+    else:
+        with _nozzle_lock:
+            _require_legacy_maintenance_writable()
+            if request.get("printer_id"):
+                raise ValueError("Reload Nozzle Manager")
+            data = read_nozzle_registry()
+            changes = _apply_nozzle_edit(data, request, now, {"printer_ip": active_printer_connection()[1]})
+            if changes is not None:
+                write_nozzle_registry(data)
+    if changes is None:
+        return data
+    hours_correction, assignment_change, sync_nozzle_profile = changes
     if hours_correction is not None:
         debug_event("INFO", "nozzle_hours_corrected", nozzle_id=hours_correction[0],
                     old_hours=hours_correction[1], new_hours=hours_correction[2])
@@ -523,6 +745,8 @@ def update_nozzle_registry(request):
         debug_event("INFO", "nozzle_registry_updated", action=action)
     if sync_nozzle_profile:
         try:
+            if data.get("printer_id") and _selected_maintenance_printer() != (address, printer_id):
+                raise ValueError("Selected printer changed")
             sync_result = sync_orca_nozzle_diameters_from_registry(data)
             debug_event("INFO", "orca_nozzle_profile_synced", **sync_result)
             service = _active_core_service
@@ -613,19 +837,19 @@ def estimate_gcode_prefix(raw, position, allow_empty=False):
     return estimate_multitool_extrusion(prefix.decode("utf-8", "replace"), allow_empty=allow_empty)
 
 
-def capture_live_nozzle_estimate(printer_ip, snapshot):
-    session = _checkpoint_sessions.get(printer_ip)
+def capture_live_nozzle_estimate(printer_ip, snapshot, *, printer_id=None, verify_identity=None):
+    key = printer_id if printer_id is not None else printer_ip
+    if printer_id is not None and (verify_identity is None or not verify_identity()):
+        raise ValueError("Unverified live estimate identity")
+    session = _checkpoint_sessions.get(key)
     if not session or session["filename"] != snapshot["filename"]:
         return
     sid = session["session"]
-    cached = _live_estimate_cache.get(printer_ip)
-    if not cached or cached["session"] != sid:
-        # Keep at most one bounded G-code cache, and download once per session.
-        _live_estimate_cache.clear()
-        cached = {"session": sid, "filename": snapshot["filename"],
-                  "first_seen": snapshot["captured_at"], "raw": None,
-                  "last_position": None, "last_attempt": -1e9}
-        _live_estimate_cache[printer_ip] = cached
+    cached = _live_session_cache(key, session, snapshot)
+    if printer_id is not None and not snapshot.get("gcode_sha256"):
+        cached["valid"] = False
+        cached["last_position"] = None
+        return
     if cached["raw"] is None:
         if time.monotonic() - cached["last_attempt"] < 60:
             return
@@ -649,9 +873,17 @@ def capture_live_nozzle_estimate(printer_ip, snapshot):
         return
     # Recalculate from the beginning, never accumulate overlapping prefixes.
     estimate = estimate_gcode_prefix(cached["raw"], position)
-    with _nozzle_lock:
-        registry = read_nozzle_registry()
-        assignments = dict(registry.get("assignments", {}))
+    if printer_id is not None:
+        if not verify_identity():
+            _live_estimate_cache.pop(key, None)
+            raise ValueError("Printer identity changed during live estimate")
+        positions = _component_registry.read()["assignments"].get(printer_id, {})
+        assignments = {p.split(":", 1)[1]: cid for p, cid in positions.items()
+                       if p.startswith("nozzle:")}
+    else:
+        with _nozzle_lock:
+            registry = read_nozzle_registry()
+            assignments = dict(registry.get("assignments", {}))
     if "assignments" not in cached:
         cached["assignments"] = assignments
     if assignments != cached["assignments"]:
@@ -691,7 +923,9 @@ def interrupted_checkpoint(printer_ip, job):
     key = hashlib.sha256(printer_ip.encode("utf-8")).hexdigest()[:12]
     candidates = []
     def consider(row):
-        if (row.get("filename") == job["filename"] and
+        if (row.get("moonraker_job_id", str(job.get("job_id"))) == str(job.get("job_id")) and
+                row.get("moonraker_job_start", job["start_time"]) == job["start_time"] and
+                row.get("filename") == job["filename"] and
                 job["start_time"] <= row.get("captured_at", -1) <= job["end_time"] and
                 type(row.get("file_position")) is int and type(row.get("file_size")) is int and
                 0 <= row["file_position"] <= row["file_size"]):
@@ -716,17 +950,45 @@ def interrupted_checkpoint(printer_ip, job):
     return max(candidates, key=lambda r:r["captured_at"], default=None)
 
 
+def _global_checkpoint_covered(row, owners, registry):
+    printer_id = owners.get(row["printer_key"])
+    if printer_id is None:
+        return False
+    captured = row["captured_at"]
+    pending = registry.get("unresolved_jobs", {}).get(printer_id, {})
+    if any(job["start"] <= captured <= job["end"] for job in pending.values()):
+        return False
+    ledger = registry.get("accounted_jobs", {}).get(printer_id, {})
+    nozzles, extruders = ledger.get("nozzle", {}), ledger.get("extruder", {})
+    job_id = row.get("moonraker_job_id")
+    shared = [job_id] if job_id else nozzles.keys() & extruders.keys()
+    for jid in shared:
+        nozzle, extruder = nozzles.get(jid), extruders.get(jid)
+        if nozzle and extruder and (nozzle["start"], nozzle["end"]) == (extruder["start"], extruder["end"]):
+            if nozzle["start"] <= captured <= nozzle["end"] and row.get("moonraker_job_start", nozzle["start"]) == nozzle["start"]:
+                return True
+    return False
+
+
 def cleanup_checkpoints():
-    """Only remove files whose last observation is covered by committed history."""
+    """Only remove diagnostic files covered by both component ledgers."""
+    if MigrationJournal(USER_CONFIG_DIR).read() is not None:
+        raise ValueError("Maintenance migration pending")
     config = normalize_config(read_persistent_config())
-    with _nozzle_lock:
-        registry = read_nozzle_registry()
-        checkpoints = {hashlib.sha256(ip.encode("utf-8")).hexdigest()[:12]: cp
-                       for ip, cp in registry.get("history_checkpoints", {}).items()}
-    extruder_checkpoints = {
-        hashlib.sha256(ip.encode("utf-8")).hexdigest()[:12]: cutoff
-        for ip, cutoff in _extruders.retention_cutoffs().items()
-    }
+    global_registry = _component_registry.read()
+    owners = {hashlib.sha256(pid.encode("utf-8")).hexdigest()[:12]: pid
+              for pid in global_registry.get("legacy_imports", {})}
+    checkpoints = {}
+    extruder_checkpoints = {}
+    if not owners:
+        with _nozzle_lock:
+            registry = read_nozzle_registry()
+            checkpoints = {hashlib.sha256(key.encode("utf-8")).hexdigest()[:12]: cp
+                           for key, cp in registry.get("history_checkpoints", {}).items()}
+        extruder_checkpoints = {
+            hashlib.sha256(key.encode("utf-8")).hexdigest()[:12]: cutoff
+            for key, cutoff in _extruders.retention_cutoffs().items()
+        }
     with _progress_lock:
         if not os.path.isdir(CHECKPOINT_HISTORY_DIR):
             return 0
@@ -742,10 +1004,14 @@ def cleanup_checkpoints():
             try:
                 with open(path, encoding="utf-8") as fh:
                     rows = [json.loads(line) for line in fh]
-                safe = bool(rows) and name[6:-6] not in active and all(
-                    r["captured_at"] <= checkpoints.get(r["printer_key"], {}).get("last_processed_end_time", -1)
-                    and r["captured_at"] <= extruder_checkpoints.get(r["printer_key"], float("inf"))
-                    for r in rows)
+                if rows and name[6:-6] not in active:
+                    if owners:
+                        safe = all(_global_checkpoint_covered(row, owners, global_registry) for row in rows)
+                    else:
+                        safe = all(
+                            row["captured_at"] <= checkpoints.get(row["printer_key"], {}).get("last_processed_end_time", -1)
+                            and row["captured_at"] <= extruder_checkpoints.get(row["printer_key"], float("inf"))
+                            for row in rows)
             except (OSError, ValueError, KeyError, TypeError):
                 pass
             files.append((os.path.getmtime(path), path, safe))
@@ -757,10 +1023,10 @@ def cleanup_checkpoints():
         return removed
 
 
-def _estimate_history_job(printer_ip, job, coverage=True):
+def _estimate_history_job(printer_ip, job, coverage=True, *, printer_id=None):
     """Use one G-code estimation path for physical nozzles and extruders."""
     partial = job["status"] != "completed"
-    observation = interrupted_checkpoint(printer_ip, job) if partial else None
+    observation = interrupted_checkpoint(printer_id if printer_id is not None else printer_ip, job) if partial else None
     if partial and (not coverage or not observation or job.get("filament_used") == 0):
         return {}
     if not coverage:
@@ -775,10 +1041,33 @@ def _estimate_history_job(printer_ip, job, coverage=True):
     if len(raw) > limit:
         return None
     if partial:
+        if printer_id is not None and observation.get("gcode_sha256") != hashlib.sha256(raw).hexdigest():
+            return None
         if len(raw) == observation["file_size"]:
             return estimate_gcode_prefix(raw, observation["file_position"], allow_empty=True)
         return None
     return estimate_multitool_extrusion(raw.decode("utf-8", "replace"))
+
+
+def _global_live_extruder_tools(printer_id, tools):
+    if not tools:
+        return {}
+    cached = _live_estimate_cache.get(printer_id, {})
+    start = cached.get("estimated_start")
+    if start is None:
+        return {}
+    data = _component_registry.read()
+    end = time.time()
+    result = {}
+    for slot, tool in tools.items():
+        position = "extruder:" + slot
+        if any(event["printer_id"] == printer_id and event["position"] == position
+               and start < event["time"] <= end for event in data["assignment_history"]):
+            continue
+        cid = component_at(data, printer_id, slot, "extruder", start)
+        if cid and data["assignments"].get(printer_id, {}).get(position) == cid:
+            result[cid] = tool["estimated_hours"]
+    return result
 
 
 def _live_extruder_tools(printer_ip, tools):
@@ -794,12 +1083,235 @@ def _live_extruder_tools(printer_ip, tools):
             for slot, component_id in assignments.items() if component_id and slot in tools}
 
 
+def _maintenance_moonraker_request(address, endpoint):
+    request = urllib.request.Request(
+        "http://" + address + ":7125" + endpoint,
+        headers={"User-Agent": "FFZ Sync"})
+    with urllib.request.urlopen(request, timeout=4) as response:
+        return json.load(response)
+
+
+def _maintenance_migration_options():
+    name, address = active_printer_connection()
+    if not address or not printer_host_declared(address):
+        raise ValueError("Select a printer with Moonraker access")
+    if MigrationJournal(USER_CONFIG_DIR).read() is not None:
+        raise ValueError("Maintenance migration recovery is pending")
+    evidence = read_hardware_identity(address, _maintenance_moonraker_request)
+    decision = _printer_registry.resolve(evidence)
+    data = _component_registry.read()
+    pid = decision.get("printer_id")
+    if decision["status"] == "matched":
+        decision["status"] = "ready" if pid in data.get("legacy_imports", {}) else "migration_required"
+    sources = {}
+    needs_nozzle_owner = False
+    if decision["status"] in ("unregistered", "migration_required"):
+        for key, snapshot in _extruders.read_raw().items():
+            sources[key] = {"extruders": len(snapshot.get("extruders", [])), "nozzles": 0}
+        if not data.get("legacy_imports"):
+            nozzles = read_nozzle_registry_raw()
+            keys = {event["printer_ip"] for event in nozzles.get("assignment_history", [])
+                    if event.get("printer_ip")}
+            keys.update(nozzles.get("history_checkpoints", {}))
+            keys.update(job["job_key"].rsplit(":", 1)[0] for job in nozzles.get("usage_jobs", [])
+                        if ":" in job.get("job_key", ""))
+            if len(keys) > 1:
+                raise ValueError("Legacy nozzle records have mixed ownership. Review the source records before migration.")
+            if nozzles["nozzles"]:
+                needs_nozzle_owner = True
+                nozzle_source = next(iter(keys), None)
+                if nozzle_source:
+                    sources.setdefault(nozzle_source, {"extruders": 0})["nozzles"] = len(nozzles["nozzles"])
+                else:
+                    for source in sources.values():
+                        source["nozzles"] = len(nozzles["nozzles"])
+                    if not sources:
+                        sources["local-nozzle-inventory"] = {"extruders": 0, "nozzles": len(nozzles["nozzles"])}
+                if nozzle_source:
+                    sources = {nozzle_source: sources[nozzle_source]}
+        claimed = {key for record in _printer_registry.read().values()
+                   for key in record.get("migrated_legacy_keys", [])}
+        sources = {key: counts for key, counts in sources.items() if key not in claimed}
+    return address, evidence, {"printer_name": name, "sources": sources,
+                               "allow_new": not needs_nozzle_owner, **decision}
+
+
+def _maintenance_migration_request(server, request):
+    action = request.get("action")
+    with server.maintenance_migration_lock:
+        address, evidence, options = _maintenance_migration_options()
+        if action == "review":
+            token = secrets.token_urlsafe(24)
+            server.maintenance_migration_proposal = (token, address, evidence, options)
+            return {**options, "token": token}
+        if action != "confirm" or request.get("confirmed") is not True:
+            raise ValueError("Confirm ownership before changing the registry")
+        proposal = getattr(server, "maintenance_migration_proposal", None)
+        if proposal != (request.get("token"), address, evidence, options):
+            raise ValueError("The printer or legacy records changed. Review ownership again.")
+        server.maintenance_migration_proposal = None
+        status, pid = options["status"], options.get("printer_id")
+        if status == "confirmation_required":
+            _printer_registry.confirm_identity(pid, evidence)
+            return {"status": "identity_confirmed"}
+        if status not in ("unregistered", "migration_required"):
+            raise ValueError("Maintenance identity: " + status)
+        key = request.get("source")
+        if not isinstance(key, str) or (key not in options["sources"] and
+                                        (key != "" or not options["allow_new"])):
+            raise ValueError("Select the legacy records owned by this printer")
+        with _printer_registry.lock:
+            if active_printer_connection()[1] != address or read_hardware_identity(
+                    address, _maintenance_moonraker_request) != evidence:
+                raise ValueError("Selected printer changed")
+            resolved = _printer_registry.resolve(evidence, register=True)
+            if resolved["status"] not in ("matched", "registered"):
+                raise ValueError("Maintenance identity: " + resolved["status"])
+            pid = resolved["printer_id"]
+            result = import_from_readers(_maintenance_migration_coordinator(), pid,
+                                         key or "new:" + pid, confirmed=True)
+        if result != "completed":
+            raise ValueError("Maintenance migration: " + result)
+        return {"status": "ready", "printer_id": pid}
+
+
+def _selected_maintenance_printer():
+    address = active_printer_connection()[1]
+    if not address or not printer_host_declared(address):
+        raise ValueError("Select a printer with Moonraker access")
+    decision = maintenance_identity(_printer_registry, address, _maintenance_moonraker_request,
+                                    _component_registry, MigrationJournal(USER_CONFIG_DIR))
+    if decision["status"] != "ready":
+        raise ValueError("Maintenance identity: " + decision["status"])
+    return address, decision["printer_id"]
+
+
+def _global_extruder_manager_view(registry, printer_id):
+    view = legacy_extruder_view(registry, printer_id)
+    if view is None:
+        raise ValueError("Confirm maintenance ownership for this printer")
+    view["extruders"] = [dict(item) for item in registry["components"].values()
+                         if item["kind"] == "extruder" and item["status"] in ("mounted", "in_stock")]
+    activity = view.get("activity", {})
+    failure = _global_activity_failures.get(printer_id)
+    if failure and failure[0] == datetime.date.today().isoformat():
+        activity = {**activity, "error": failure[2]}
+    return {"printer": printer_id, "registry": view if "reference" in view else None,
+            "activity": activity, "scan_status": ""}
+
+
+def _update_global_extruders(address, printer_id, request):
+    now = time.time()
+    action = request.get("action")
+    if action == "prepare":
+        if _global_extruder_manager_view(_component_registry.read(), printer_id)["registry"]:
+            raise ValueError("Extruders have already been initialized")
+        proposal = _extruders.prepare(printer_id, True, address=address)
+        if _selected_maintenance_printer() != (address, printer_id):
+            raise ValueError("Selected printer changed")
+        return {"proposal": proposal}
+
+    activity = None
+    if action == "activity":
+        view = _global_extruder_manager_view(_component_registry.read(), printer_id)
+        today = datetime.date.fromtimestamp(now).isoformat()
+        failure = _global_activity_failures.get(printer_id)
+        if (not view["registry"] or view["activity"].get("calculation_date") == today or
+                (failure and failure[0] == today and time.monotonic() - failure[1] < 300)):
+            return view
+        try:
+            activity = recent_print_usage(address, now)
+            activity.update(calculation_date=today, calculated_at=now)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            _global_activity_failures[printer_id] = (today, time.monotonic(), str(exc))
+            view["activity"] = {**view["activity"], "error": str(exc)}
+            return view
+        _global_activity_failures.pop(printer_id, None)
+
+    def apply(registry):
+        if _selected_maintenance_printer() != (address, printer_id):
+            raise ValueError("Selected printer changed")
+        accounting = registry["legacy_accounting"][printer_id]["extruders"]
+        if activity is not None:
+            accounting["activity"] = activity
+            return registry
+        # The projection is detached before applying the same edits as the legacy manager.
+        view = legacy_extruder_view(registry, printer_id)
+        view["extruders"] = [copy.deepcopy(item) for item in registry["components"].values()
+                             if item["kind"] == "extruder" and item["status"] in ("mounted", "in_stock")]
+        original = dict(view["assignments"])
+        count = len(view["extruders"])
+        data = _extruders.apply_edit(view if "reference" in view else None, printer_id, request, now)
+        if action in ("initialize", "add"):
+            fresh = data["extruders"] if action == "initialize" else data["extruders"][count:]
+            for item in fresh:
+                if item["id"] in registry["components"]:
+                    raise ValueError("Duplicate component ID")
+                registry["components"][item["id"]] = dict(item, kind="extruder", status="in_stock")
+        elif action in ("edit", "service", "interval"):
+            item = next(item for item in data["extruders"] if item["id"] == request["id"])
+            registry["components"][item["id"]] = item
+        desired = data["assignments"]
+        for slot, old_id in original.items():
+            if old_id is not None and old_id != desired.get(slot):
+                registry = unmount_component(registry, printer_id, slot, "extruder", now)
+        for slot, new_id in desired.items():
+            if new_id is not None and new_id != original.get(slot):
+                stamp = data["reference"]["time"] if action == "initialize" else now
+                registry = assign_component(registry, new_id, printer_id, slot, "extruder", stamp)
+        registry["legacy_accounting"][printer_id]["extruders"] = {
+            key: value for key, value in data.items()
+            if key not in ("extruders", "assignments", "assignment_history")}
+        return registry
+
+    with _printer_registry.lock, _extruders.lock:
+        registry = _component_registry.update(apply)
+    return _global_extruder_manager_view(registry, printer_id)
+
+
+def _scan_migrated_component_history(address, *, expected_printer_id=None):
+    with _global_history_lock:
+        return _scan_verified_component_history(address, expected_printer_id)
+
+
+def _scan_verified_component_history(address, expected_printer_id):
+    """Use only fresh hardware identity for global accounting."""
+    def resolve():
+        return maintenance_identity(_printer_registry, address,
+                                    _maintenance_moonraker_request,
+                                    _component_registry, MigrationJournal(USER_CONFIG_DIR))
+    decision = resolve()
+    if decision["status"] != "ready":
+        raise ValueError("Maintenance identity: " + decision["status"])
+    pid = decision["printer_id"]
+    if expected_printer_id is not None and pid != expected_printer_id:
+        raise ValueError("Selected printer changed")
+    def verify():
+        current = resolve()
+        return current.get("status") == "ready" and current.get("printer_id") == pid
+    jobs = _maintenance_moonraker_request(address, "/server/history/list?limit=50")["result"]["jobs"]
+    def estimate(job):
+        if job["status"] != "completed" and not interrupted_checkpoint(pid, job):
+            return None
+        try:
+            result = _estimate_history_job(address, job, printer_id=pid)
+        except urllib.error.HTTPError as error:
+            if error.code in (404, 410):
+                return None
+            raise
+        return None if result is None else {tool: value[0] for tool, value in result.items()}
+    if not verify():
+        raise ValueError("Printer identity changed during history retrieval")
+    return scan_global_history(_component_registry, pid, jobs, estimate, verify)
+
+
 def update_nozzle_usage_from_history(printer_ip):
     """Scan completed jobs in completion order with a per-printer checkpoint.
 
     The nozzle-hour increment and checkpoint are written to the SAME JSON
     snapshot. An unreadable job or failed save halts advancement for this scan.
     """
+    _require_legacy_maintenance_writable()
     with _nozzle_lock:
         registry = read_nozzle_registry()
         events = registry.get("assignment_history", [])
@@ -953,24 +1465,15 @@ class _ApplyStatusHandler(BaseHTTPRequestHandler):
         if endpoint not in ("/apply-result", "/debug-log", "/lane-status", "/spoolman-test", "/nozzles", "/extruders"):
             self.send_error(404)
             return
-        if endpoint == "/extruders":
-            _, printer = active_printer_identity()
+        if endpoint in ("/extruders", "/nozzles"):
             try:
-                self._settings_reply(200, _extruders.view(printer))
-            except (OSError, ValueError):
-                self._settings_reply(500, {"error": "Could not read extruder registry"})
-            return
-        if endpoint == "/nozzles":
-            with _nozzle_lock:
-                result = read_nozzle_registry()
-            payload = json.dumps(result, ensure_ascii=False).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
+                _, printer_id = _selected_maintenance_printer()
+                registry = _component_registry.read()
+                view = (_global_extruder_manager_view(registry, printer_id)
+                        if endpoint == "/extruders" else _global_nozzle_manager_view(registry, printer_id))
+                self._settings_reply(200, view)
+            except (OSError, ValueError, KeyError) as exc:
+                self._settings_reply(400, {"ok": False, "error": str(exc)})
             return
         if endpoint == "/spoolman-test":
             try:
@@ -1010,7 +1513,7 @@ class _ApplyStatusHandler(BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
     def do_OPTIONS(self):
-        if self.path.split("?", 1)[0] not in ("/save-settings", "/sync-now", "/request-printer-access", "/request-spoolman-access", "/nozzles", "/edit-spool", "/cleanup-checkpoints", "/refresh-diagnostic", "/extruders"):
+        if self.path.split("?", 1)[0] not in ("/save-settings", "/sync-now", "/request-printer-access", "/request-spoolman-access", "/nozzles", "/edit-spool", "/cleanup-checkpoints", "/refresh-diagnostic", "/extruders", "/unresolved-jobs", "/maintenance-migration"):
             self.send_error(404)
             return
         self.send_response(204)
@@ -1020,6 +1523,42 @@ class _ApplyStatusHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_POST(self):
+        if self.path.split("?", 1)[0] == "/maintenance-migration":
+            if not secrets.compare_digest(self.headers.get("X-FFZSync-Token", ""), self.server.settings_token):
+                self._settings_reply(403, {"ok": False, "error": "Unauthorized maintenance request"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 4096:
+                    raise ValueError("Invalid migration request size")
+                request = json.loads(self.rfile.read(length))
+                if not isinstance(request, dict):
+                    raise ValueError("Invalid migration request")
+                result = _maintenance_migration_request(self.server, request)
+                self._settings_reply(200, {"ok": True, **result})
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                self._settings_reply(400, {"ok": False, "error": str(exc)})
+            return
+        if self.path.split("?", 1)[0] == "/unresolved-jobs":
+            if not secrets.compare_digest(self.headers.get("X-FFZSync-Token", ""), self.server.settings_token):
+                self._settings_reply(403, {"ok": False, "error": "Unauthorized maintenance request"})
+                return
+            try:
+                address, printer_id = _selected_maintenance_printer()
+                action = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("action", ["list"])[0]
+                if action == "retry":
+                    _scan_migrated_component_history(address, expected_printer_id=printer_id)
+                elif action != "list":
+                    raise ValueError("Unknown maintenance action")
+                if _selected_maintenance_printer() != (address, printer_id):
+                    raise ValueError("Selected printer changed")
+                jobs = _component_registry.read().get("unresolved_jobs", {}).get(printer_id, {})
+                rows = [{"job_id": jid, **job} for jid, job in sorted(
+                    jobs.items(), key=lambda entry: (entry[1]["end"], entry[0]), reverse=True)]
+                self._settings_reply(200, {"ok": True, "jobs": rows})
+            except (OSError, ValueError, KeyError) as exc:
+                self._settings_reply(400, {"ok": False, "error": str(exc)})
+            return
         if self.path.split("?", 1)[0] == "/extruders":
             if not secrets.compare_digest(self.headers.get("X-FFZSync-Token", ""), self.server.settings_token):
                 self._settings_reply(403, {"ok": False, "error": "Unauthorized extruder request"})
@@ -1029,19 +1568,13 @@ class _ApplyStatusHandler(BaseHTTPRequestHandler):
                 if not 0 < length <= 4096:
                     raise ValueError("Invalid extruder request size")
                 request = json.loads(self.rfile.read(length))
-                printer = active_printer_identity()[1]
-                if not isinstance(request, dict) or not printer or request.get("printer") != printer:
-                    raise ValueError("Select the printer again before editing extruders")
-                if request.get("action") == "activity":
-                    if printer_host_declared(printer) and _extruders.view(printer)["registry"]:
-                        _extruders.refresh_activity(printer)
-                    self._settings_reply(200, {"ok": True, **_extruders.view(printer)})
-                elif request.get("action") == "prepare":
-                    proposal = _extruders.prepare(printer, printer_host_declared(printer))
-                    self._settings_reply(200, {"ok": True, "proposal": proposal})
-                else:
-                    _extruders.update(printer, request)
-                    self._settings_reply(200, {"ok": True, **_extruders.view(printer)})
+                if not isinstance(request, dict):
+                    raise ValueError("Invalid extruder request")
+                address, printer_id = _selected_maintenance_printer()
+                if request.get("printer") != printer_id:
+                    raise ValueError("Reload Extruder Manager for the selected printer")
+                result = _update_global_extruders(address, printer_id, request)
+                self._settings_reply(200, {"ok": True, **result})
             except (ValueError, KeyError, TypeError) as exc:
                 self._settings_reply(400, {"ok": False, "error": str(exc)})
             except OSError:
@@ -1128,6 +1661,8 @@ class _ApplyStatusHandler(BaseHTTPRequestHandler):
                 request = json.loads(self.rfile.read(length))
                 if not isinstance(request, dict):
                     raise ValueError("Invalid nozzle request")
+                if not request.get("printer_id"):
+                    raise ValueError("Confirm maintenance ownership before editing nozzles")
                 data = update_nozzle_registry(request)
                 self._settings_reply(200, {"ok": True, "registry": data})
             except (ValueError, TypeError, json.JSONDecodeError) as exc:
@@ -1154,7 +1689,7 @@ class _ApplyStatusHandler(BaseHTTPRequestHandler):
                 # Orca documents path/query/port URLs as exact-URL grants.
                 # This is a permission probe only, NOT a Spoolman health check.
                 probe = f"{parsed.scheme}://{parsed.hostname}"
-                req = urllib.request.Request(probe, headers={"User-Agent": "FFZSync/1.5.0-beta.20-diag.20"})
+                req = urllib.request.Request(probe, headers={"User-Agent": "FFZSync/1.5.0-beta.26-diag.26"})
                 outcome = "reachable"
                 try:
                     with urllib.request.urlopen(req, timeout=3) as response:
@@ -1186,7 +1721,7 @@ class _ApplyStatusHandler(BaseHTTPRequestHandler):
                 return
             # The host comes exclusively from Orca's active printer profile,
             # never from an arbitrary browser-supplied URL.
-            name, host = active_printer_identity()
+            name, host = active_printer_connection()
             if not host:
                 self._settings_reply(400, {"ok": False, "error": "No active printer host"})
                 return
@@ -1199,7 +1734,7 @@ class _ApplyStatusHandler(BaseHTTPRequestHandler):
                     raise ValueError("Invalid printer host")
                 target = "http://" + parsed.hostname + ":7125/server/database/item?namespace=lane_data"
                 debug_event("INFO", "printer_access_probe_requested", host=parsed.hostname)
-                req = urllib.request.Request(target, headers={"User-Agent": "FFZ Sync/1.5.0-beta.20-diag.20"})
+                req = urllib.request.Request(target, headers={"User-Agent": "FFZ Sync/1.5.0-beta.26-diag.26"})
                 outcome = "reachable"
                 try:
                     with urllib.request.urlopen(req, timeout=3) as response:
@@ -1360,6 +1895,7 @@ def start_apply_status_server():
     try:
         server = ThreadingHTTPServer(("127.0.0.1", 0), _ApplyStatusHandler)
         server.settings_token = secrets.token_urlsafe(32)
+        server.maintenance_migration_lock = threading.RLock()
         server.sync_lock = threading.Lock()
         server.sync_request = None
         server.worker_thread = threading.Thread(target=server.serve_forever, daemon=True,
@@ -1668,7 +2204,7 @@ def read_capability_config(capability):
     return normalize_config(read_persistent_config())
 
 
-def active_printer_identity():
+def active_printer_connection():
     """Read only the active Orca preset; never scan stored machine profiles.
 
     Return (preset_name, print_host). If Orca has not exposed the active
@@ -1719,7 +2255,7 @@ def active_printer_identity():
 
 def get_orca_printer_ip_from_system():
     """Compatibility wrapper: active printer only; never scan other profiles."""
-    return active_printer_identity()[1]
+    return active_printer_connection()[1]
 
 
 def printer_host_declared(host):
@@ -2038,7 +2574,7 @@ def vendor_material_preset(vendor, material, subtype, mapping, nozzle_diameter=N
     if not vendor or _match_key(vendor) in ("generic", "unknown", "none"):
         return None
     desired = str(vendor).strip() + " " + str(material).strip()
-    state_key = (str(active_printer_identity()), _match_key(vendor),
+    state_key = (active_printer_connection()[0], _match_key(vendor),
                  _match_key(material), nozzle_diameter)
     try:
         selected, level, reason = resolve_filament_fallback(
@@ -2185,7 +2721,7 @@ def resolve_channel_preset(bundle, desired, slot):
     if desired and bundle.filaments.find_preset(desired) is not None:
         return desired
     diameter = active_printer_nozzle_diameter(slot)
-    key = (str(active_printer_identity()), slot, str(desired), diameter)
+    key = (active_printer_connection()[0], slot, str(desired), diameter)
     try:
         target = resolve_existing_preset(bundle, desired, diameter)
     except RuntimeError as exc:
@@ -2355,20 +2891,21 @@ def run_background_bridge(capability):
     pending_spoolman_host_reported = None
     live_display = {}
     live_display_host = None
+    live_display_uuid = None
     startup_sync_pending = bool(read_persistent_config().get("auto_apply_enabled", False))
     startup_sync_started = time.monotonic()
     initial_printer_grace_seconds = 30
     startup_sync_deadline_seconds = 120
     startup_sync_ready_polls = 0
     startup_sync_last_wait_reason = None
-    last_printer_identity = None
+    last_printer_connection = None
     last_nozzle_history_check = 0.0
     last_progress_checkpoint = 0.0
     last_mapping_warning = None
     last_mixed_probe = None
     last_layout = None
     last_cleanup = -1e9
-    profile_sync_identity = None
+    profile_sync_connection = None
     profile_sync_started = 0.0
     profile_sync_ready_polls = 0
     profile_sync_last_reason = None
@@ -2377,9 +2914,10 @@ def run_background_bridge(capability):
             last_cleanup = time.monotonic()
             try:
                 removed = cleanup_checkpoints()
-                debug_event("INFO", "checkpoint_cleanup_completed", source="automatic", removed=removed)
-            except OSError as exc:
-                debug_event("WARN", "checkpoint_cleanup_failed", reason=str(exc))
+                if removed > 0:
+                    debug_event("INFO", "checkpoint_cleanup_completed", source="automatic", removed=removed)
+            except (OSError, ValueError) as exc:
+                debug_event("WARN", "checkpoint_cleanup_failed", source="automatic", reason=str(exc))
         config = read_capability_config(capability)
         # For ordinary worker polls, the persisted values are authoritative.
         stable = read_persistent_config()
@@ -2437,7 +2975,7 @@ def run_background_bridge(capability):
         auto_state_initialized = True
         profile_sync_enabled = config.get("sync_on_printer_profile_change", True) is True
         if not auto_enabled or not profile_sync_enabled:
-            profile_sync_identity = None
+            profile_sync_connection = None
             profile_sync_ready_polls = 0
         auto_candidates = []
         status_update = {
@@ -2453,12 +2991,12 @@ def run_background_bridge(capability):
             "spoolman_connection": "Unknown"
         }
 
-        printer_name, printer_ip = active_printer_identity()
-        printer_identity = (printer_name, printer_ip)
+        printer_name, printer_ip = active_printer_connection()
+        printer_connection = (printer_name, printer_ip)
         if getattr(capability, "nozzle_sync_pending", False):
             capability.nozzle_sync_pending = False
             if auto_enabled and profile_sync_enabled:
-                profile_sync_identity = printer_identity
+                profile_sync_connection = printer_connection
                 profile_sync_started = time.monotonic()
                 profile_sync_ready_polls = 0
                 profile_sync_last_reason = None
@@ -2469,20 +3007,20 @@ def run_background_bridge(capability):
                             reason="auto_apply_or_spoolman_not_enabled")
         status_update["printer_name"] = printer_name or ""
         status_update["printer_ip"] = printer_ip or ""
-        if last_printer_identity is not None and printer_identity != last_printer_identity:
+        if last_printer_connection is not None and printer_connection != last_printer_connection:
             previous_lane_signatures.clear()
             last_valid_lane_details.clear()
             startup_sync_pending = False
             startup_sync_ready_polls = 0
-            profile_sync_identity = (printer_identity if auto_enabled and profile_sync_enabled else None)
+            profile_sync_connection = (printer_connection if auto_enabled and profile_sync_enabled else None)
             profile_sync_started = time.monotonic()
             profile_sync_ready_polls = 0
             profile_sync_last_reason = None
-            debug_event("INFO", "active_printer_changed", previous=last_printer_identity,
-                        current=printer_identity, auto_apply_suspended=True)
-        printer_just_changed = (last_printer_identity is not None and
-                                printer_identity != last_printer_identity)
-        last_printer_identity = printer_identity
+            debug_event("INFO", "active_printer_changed", previous=last_printer_connection,
+                        current=printer_connection, auto_apply_suspended=True)
+        printer_just_changed = (last_printer_connection is not None and
+                                printer_connection != last_printer_connection)
+        last_printer_connection = printer_connection
 
         # Publish a transitional state before blocking network I/O. The
         # frontend must not keep showing the previous printer's result while
@@ -2524,8 +3062,8 @@ def run_background_bridge(capability):
                         status_update["physical_slot_count"] = orca_count
                         status_update["mixed_slot_count"] = total_count - orca_count if orca_count is not None else None
                         if orca_count is not None:
-                            layout = (printer_identity, total_count, orca_count, len(lane_indices))
-                            if last_layout and last_layout[0] == printer_identity and layout != last_layout:
+                            layout = (printer_connection, total_count, orca_count, len(lane_indices))
+                            if last_layout and last_layout[0] == printer_connection and layout != last_layout:
                                 debug_event("INFO", "filament_channel_layout_changed", orca_slots_before=last_layout[1], orca_slots_after=total_count, physical_slots=orca_count, mixed_slots_before=last_layout[1]-last_layout[2], mixed_slots_after=total_count-orca_count, afc_lanes=len(lane_indices))
                             last_layout = layout
                         contiguous = lane_indices == list(range(len(lane_indices)))
@@ -2534,7 +3072,7 @@ def run_background_bridge(capability):
                         status_update["channel_mapping_status"] = (
                             "Matched by index" if compatible else
                             "Mismatch or unverified lane-to-slot mapping; automatic selection disabled")
-                        warning_key = (printer_identity, total_count, orca_count, tuple(lane_indices))
+                        warning_key = (printer_connection, total_count, orca_count, tuple(lane_indices))
                         if compatible and last_mapping_warning is not None:
                             debug_event("INFO", "channel_mapping_restored", orca_slots=orca_count, afc_lanes=lane_indices)
                             last_mapping_warning = None
@@ -2700,24 +3238,38 @@ def run_background_bridge(capability):
 
         if capability.stop_event.is_set():
             break
-        if active_printer_identity() != printer_identity:
+        if active_printer_connection() != printer_connection:
             status_update["status"] = "Printer Changed"
             status_update["error"] = "Active printer changed during polling; sync skipped."
             status_update["mapped_slots"] = {}
             auto_candidates = []
             startup_sync_pending = False
-            profile_sync_identity = None
+            profile_sync_connection = None
         # Diagnostic progress snapshots: no nozzle hours are modified.
         if (status_update.get("status") == "Connected" and printer_ip and
                 time.monotonic() - last_progress_checkpoint >= 15):
             last_progress_checkpoint = time.monotonic()
             try:
-                active = capture_print_progress_checkpoint(printer_ip)
-                cached = _live_estimate_cache.get(printer_ip, {})
-                live_display = cached.get("tools", {}) if active and cached.get("valid") and cached.get("session") == _checkpoint_sessions.get(printer_ip, {}).get("session") else {}
+                decision = maintenance_identity(_printer_registry, printer_ip,
+                    _maintenance_moonraker_request, _component_registry,
+                    MigrationJournal(USER_CONFIG_DIR))
+                if decision["status"] != "ready":
+                    raise ValueError("Maintenance identity: " + decision["status"])
+                pid = decision["printer_id"]
+                def verify_progress_identity():
+                    current = maintenance_identity(_printer_registry, printer_ip,
+                        _maintenance_moonraker_request, _component_registry,
+                        MigrationJournal(USER_CONFIG_DIR))
+                    return current.get("status") == "ready" and current.get("printer_id") == pid
+                active = capture_print_progress_checkpoint(printer_ip, printer_id=pid,
+                    verify_identity=verify_progress_identity)
+                cached = _live_estimate_cache.get(pid, {})
+                live_display = cached.get("tools", {}) if active and cached.get("valid") and cached.get("session") == _checkpoint_sessions.get(pid, {}).get("session") else {}
                 live_display_host = printer_ip
+                live_display_uuid = pid
             except (OSError, ValueError, TimeoutError, urllib.error.URLError) as exc:
                 live_display = {}
+                live_display_uuid = None
                 # Noncritical: keep filament sync and completed-job tracking running.
                 error = str(exc)[:140]
                 if getattr(run_background_bridge, "_last_progress_error", None) != error:
@@ -2731,20 +3283,36 @@ def run_background_bridge(capability):
                 time.monotonic() - last_nozzle_history_check >= 30):
             last_nozzle_history_check = time.monotonic()
             try:
-                update_nozzle_usage_from_history(printer_ip)
-            except (OSError, ValueError, TimeoutError, urllib.error.URLError) as exc:
-                # History is optional; never interfere with filament synchronization.
-                if getattr(run_background_bridge, "_last_nozzle_error", None) != str(exc):
-                    debug_event("INFO", "nozzle_history_unavailable", reason=str(exc)[:180])
-                run_background_bridge._last_nozzle_error = str(exc)
+                _scan_migrated_component_history(printer_ip)
+            except (OSError, ValueError, KeyError, TypeError, TimeoutError, urllib.error.URLError) as exc:
+                # Never fall back to IP-based accounting after global import.
+                error = str(exc)[:180]
+                if getattr(run_background_bridge, "_last_nozzle_error", None) != error:
+                    debug_event("INFO", "component_history_unavailable", reason=error)
+                run_background_bridge._last_nozzle_error = error
+            else:
+                run_background_bridge._last_nozzle_error = None
+                if live_display_uuid:
+                    try:
+                        _update_global_extruders(printer_ip, live_display_uuid, {"action": "activity"})
+                    except (OSError, ValueError, KeyError) as exc:
+                        debug_event("WARN", "maintenance_activity_unavailable", reason=str(exc))
+        live_key = live_display_uuid
+        status_update["maintenance_printer_id"] = live_key
+        status_update["live_nozzle_tools"] = (
+            live_display if status_update.get("status") == "Connected" and
+            live_display_host == printer_ip and live_key in _live_estimate_cache else {})
+        if status_update["live_nozzle_tools"]:
             try:
-                _extruders.scan(printer_ip, _estimate_history_job)
-                _extruders.scan_status.pop(printer_ip, None)
-            except (OSError, ValueError, KeyError, TypeError) as exc:
-                _extruders.scan_status[printer_ip] = str(exc)[:180]
-        status_update["live_nozzle_tools"] = live_display if status_update.get("status") == "Connected" and live_display_host == printer_ip and printer_ip in _live_estimate_cache else {}
+                current = maintenance_identity(_printer_registry, printer_ip,
+                    _maintenance_moonraker_request, _component_registry, MigrationJournal(USER_CONFIG_DIR))
+                if current.get("status") != "ready" or current.get("printer_id") != live_key:
+                    status_update["live_nozzle_tools"] = {}
+            except (OSError, ValueError, KeyError, TypeError):
+                status_update["live_nozzle_tools"] = {}
         try:
-            status_update["live_extruder_tools"] = _live_extruder_tools(printer_ip, status_update["live_nozzle_tools"])
+            status_update["live_extruder_tools"] = _global_live_extruder_tools(
+                live_key, status_update["live_nozzle_tools"])
         except (OSError, ValueError):
             status_update["live_extruder_tools"] = {}
         try:
@@ -2762,11 +3330,11 @@ def run_background_bridge(capability):
         else:
             sync_request = None
         sync_is_new = False
-        if active_printer_identity() != printer_identity:
+        if active_printer_connection() != printer_connection:
             sync_request = None
             auto_candidates = []
             startup_sync_pending = False
-            profile_sync_identity = None
+            profile_sync_connection = None
         if sync_request and sync_request != last_sync_request:
             last_sync_request = sync_request
             sync_is_new = True
@@ -2791,15 +3359,15 @@ def run_background_bridge(capability):
         # filament-identity Auto Apply. It is a one-shot, never periodic enforcement.
         # A manual sync supersedes this request even when the manual attempt fails.
         if sync_is_new:
-            profile_sync_identity = None
-        if profile_sync_identity is not None:
+            profile_sync_connection = None
+        if profile_sync_connection is not None:
             if (not auto_enabled or not profile_sync_enabled
-                    or active_printer_identity() != profile_sync_identity):
-                profile_sync_identity = None
+                    or active_printer_connection() != profile_sync_connection):
+                profile_sync_connection = None
                 profile_sync_ready_polls = 0
             elif time.monotonic() - profile_sync_started >= 120:
                 debug_event("WARN", "profile_change_sync_skipped", reason="readiness_timeout")
-                profile_sync_identity = None
+                profile_sync_connection = None
             else:
                 slots = status_update["mapped_slots"]
                 indices = matched_channel_indices(slots, status_update.get("physical_slot_count"))
@@ -2833,13 +3401,13 @@ def run_background_bridge(capability):
                     profile_sync_ready_polls += 1
                     if profile_sync_ready_polls >= 2:
                         # Consume BEFORE any mutation, including failed applications.
-                        profile_sync_identity = None
+                        profile_sync_connection = None
                         try:
                             targets = [resolve_channel_preset(bundle, slots[f"E{i}"]["orca_preset_name"], i+1)
                                        for i in indices]
                             changed = []
                             for i, target in zip(indices, targets):
-                                if active_printer_identity() != printer_identity:
+                                if active_printer_connection() != printer_connection:
                                     raise RuntimeError("Printer changed during profile reconciliation")
                                 if target is None or current[i] == target:
                                     continue
@@ -2857,7 +3425,7 @@ def run_background_bridge(capability):
         # Startup reconciliation retries only while the host is initializing.
         # Require two consecutive complete snapshots, then apply at most once.
         # Never retry a partial/failed application or enforce profiles periodically.
-        if startup_sync_pending and active_printer_identity() == printer_identity:
+        if startup_sync_pending and active_printer_connection() == printer_connection:
             if not auto_enabled:
                 startup_sync_pending = False
             elif time.monotonic() - startup_sync_started >= startup_sync_deadline_seconds:
@@ -2922,9 +3490,9 @@ def run_background_bridge(capability):
         # Process every valid changed lane; a stale Sync Now request must never
         # block automatic selection. A *new* manual sync supersedes this cycle.
         if (auto_candidates and not sync_is_new and status_update["status"] == "Connected"
-                and active_printer_identity() == printer_identity):
+                and active_printer_connection() == printer_connection):
             for slot_number, target in auto_candidates:
-                if active_printer_identity() != printer_identity:
+                if active_printer_connection() != printer_connection:
                     break
                 debug_event("INFO", "auto_apply_started", lane=f"E{slot_number - 1}", target=target)
                 result = {"mode": "automatic", "time": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -2966,7 +3534,7 @@ def run_background_bridge(capability):
             if capability.settings_changed_event.wait(min(1.0, remaining)):
                 capability.settings_changed_event.clear()
                 break
-            if active_printer_identity() != last_printer_identity:
+            if active_printer_connection() != last_printer_connection:
                 break
 
 
@@ -3001,6 +3569,15 @@ class FFZSyncCapability(orca.script.ScriptPluginCapabilityBase):
         with _debug_lock:
             with open(debug_log_path, "w", encoding="utf-8") as fh:
                 json.dump([], fh)
+        # Recover before exposing any maintenance writers. A conflict must
+        # never allow legacy workers to overwrite a partially migrated snapshot.
+        try:
+            recovery = _maintenance_migration_coordinator().recover()
+            if recovery not in ("completed", "no_pending_migration"):
+                raise ValueError("Maintenance migration recovery: " + recovery)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            debug_event("ERROR", "maintenance_migration_recovery_blocked", error=str(exc))
+            return
         self.apply_status_server = start_apply_status_server()
         self.bg_thread = threading.Thread(
             target=run_background_bridge, args=(self,), daemon=True,

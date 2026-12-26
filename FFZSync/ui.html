@@ -244,8 +244,8 @@
         <button class="btn" id="maintenance-nozzles-tab" type="button" aria-pressed="true" onclick="selectMaintenanceTab('nozzles')">Nozzles</button>
         <button class="btn" id="maintenance-extruders-tab" type="button" aria-pressed="false" onclick="selectMaintenanceTab('extruders')">Extruders</button>
       </div>
-      <div id="maintenance-nozzles">            <section class="settings-card">
-                <div class="section-title">Nozzle Manager</div>
+      <div id="maintenance-nozzles">            <details id="nozzle-manager" class="settings-card">
+                <summary style="cursor:pointer;font-weight:600;">Nozzle Manager</summary>
                 <div style="font-size:11px;color:#aaa;margin-bottom:8px;">Manage physical nozzles here. Select the mounted nozzle from the top-right corner of each filament channel. Completed single- and multi-tool prints are estimated from G-code after nozzle assignment; cancelled and failed jobs use the last documented G-code prefix. Estimates are not exact measurements.</div>
                 <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:end;">
                     <label style="flex:1 1 95px;min-width:85px;font-size:11px;">Name
@@ -267,7 +267,7 @@
                     <div id="nozzle-registry-list" style="margin-top:8px;"></div>
                 </div>
                 <div id="nozzle-registry-status" role="status" style="font-size:11px;color:#aaa;margin-top:8px;"></div>
-            </section>
+            </details>
 <div id="maintenance-overview" class="maintenance-overview"></div></div>
       <div id="maintenance-extruders" hidden><div id="extruder-activity"></div>
         <div id="extruder-message" role="status"></div>
@@ -329,6 +329,31 @@
             <section class="settings-card">
                 <div class="section-title">Diagnostics Display</div>
                 <label>Log Level <select id="log-level"><option>ALL EVENTS</option><option>WARN &amp; ERROR</option><option>ERROR ONLY</option></select></label>
+                <button class="btn" type="button" onclick="openMaintenanceMigration()">Maintenance ownership</button>
+                <dialog id="maintenance-migration-dialog">
+                    <form method="dialog">
+                        <h3>Maintenance ownership</h3>
+                        <p id="maintenance-migration-status" role="status"></p>
+                        <label id="maintenance-source-label" hidden>Legacy records
+                            <select id="maintenance-source"></select>
+                        </label>
+                        <label id="maintenance-confirm-label" hidden>
+                            <input type="checkbox" id="maintenance-confirm">
+                            I confirm these records belong to the selected physical printer.
+                        </label>
+                        <div class="settings-actions">
+                            <button type="button" id="maintenance-confirm-button" onclick="confirmMaintenanceMigration()" hidden>Confirm ownership</button>
+                            <button type="submit">Close</button>
+                        </div>
+                    </form>
+                </dialog>
+                <details style="margin:10px 0;">
+                    <summary>Unresolved print jobs</summary>
+                    <button type="button" onclick="loadUnresolvedJobs('list')">Refresh list</button>
+                    <button type="button" onclick="loadUnresolvedJobs('retry')">Retry verification</button>
+                    <p id="unresolved-jobs-status" role="status"></p>
+                    <ul id="unresolved-jobs-list"></ul>
+                </details>
                 <div style="margin:10px 0;color:#aaa;font-size:11px;">Checkpoint retention</div>
                 <label>Days <input id="checkpoint-days" type="number" min="1" max="100000" style="width:65px;"></label>
                 <label>Files <input id="checkpoint-count" type="number" min="1" max="100000" style="width:65px;"></label>
@@ -698,8 +723,8 @@
             if (!APPLY_STATUS_PORT) return;
             try {
                 const response = await fetch(`http://127.0.0.1:${APPLY_STATUS_PORT}/nozzles`, {cache:"no-store"});
-                if (!response.ok) throw new Error("Nozzle registry unavailable");
                 const freshRegistry = await response.json();
+                if (!response.ok) throw new Error(freshRegistry.error || "Nozzle registry unavailable");
                 // The UI polls once per second; do not replace card DOM or edit controls
                 // when the nozzle registry has not actually changed.
                 const freshSignature = JSON.stringify(freshRegistry);
@@ -724,7 +749,7 @@
                 const response = await fetch(`http://127.0.0.1:${APPLY_STATUS_PORT}/nozzles`, {
                     method:"POST", mode:"cors", cache:"no-store",
                     headers:{"Content-Type":"application/json","X-FFZSync-Token":SETTINGS_TOKEN},
-                    body:JSON.stringify(payload)
+                    body:JSON.stringify({...payload, printer_id:nozzleRegistry.printer_id})
                 });
                 const result = await response.json();
                 if (!response.ok || !result.ok) throw new Error(result.error || "Save failed");
@@ -743,7 +768,11 @@
         }
         function nozzleTimeText(value) {
             const totalMinutes = Math.max(0, Math.round(Number(value || 0) * 60));
-            return `${Math.floor(totalMinutes / 60)}h${String(totalMinutes % 60).padStart(2, "0")}m`;
+            return `${Math.floor(totalMinutes / 60)}h ${String(totalMinutes % 60).padStart(2, "0")}m`;
+        }
+        function wholeDaysText(seconds, remaining = false) {
+            const days = Math.max(0, Number(seconds) / 86400);
+            return `${remaining ? Math.ceil(days) : Math.floor(days)} days`;
         }
         function readNozzleTime(hoursId, minutesId) {
             const hours = Number(document.getElementById(hoursId).value);
@@ -780,7 +809,7 @@
             document.getElementById("nozzle-edit-diameter").value = nozzle.diameter;
             document.getElementById("nozzle-edit-hours").value = Math.floor(totalMinutes / 60);
             document.getElementById("nozzle-edit-minutes").value = totalMinutes % 60;
-            document.getElementById("nozzle-edit-exact-time").textContent = `Stored precisely: ${Number(nozzle.hours).toFixed(4)} h. Unchanged unless you edit Hours or Minutes.`;
+            document.getElementById("nozzle-edit-exact-time").textContent = `Current lifetime: ${nozzleTimeText(nozzle.hours)}. Unchanged unless you edit Hours or Minutes.`;
             document.getElementById("nozzle-edit-error").textContent = "";
             document.getElementById("nozzle-edit-modal").hidden = false;
             document.getElementById("nozzle-edit-name").focus();
@@ -878,7 +907,7 @@
                 }
                 extruderView = view;
                 renderExtruders();
-                const live = status?.status === "Connected" && status.printer_ip === view.printer
+                const live = status?.status === "Connected" && status.maintenance_printer_id === view.printer
                     ? status.live_extruder_tools || {} : {};
                 for (const field of extruderContent.querySelectorAll("[data-extruder-live]")) {
                     const hours = live[field.dataset.extruderLive];
@@ -926,7 +955,7 @@
                 <p>${total === null
                     ? "Moonraker job history is unavailable. Enter your printer's displayed total below or set starting hours manually."
                     : `Moonraker job history totals ${nozzleTimeText(total)}. If the printer's Device Info shows a different lifetime, enter that value below.`}</p>
-                <p>Enter the total print hours shown on the printer to divide it equally among the installed extruders. For example, 274 h 57 min is 274,95 decimal hours. A comma in 274,57 means 274.57 hours. You can then adjust each estimate. Prints active at approval are excluded from later tracking.</p>
+                <p>Enter the total print time shown on the printer to divide it equally among the installed extruders. Enter time as hours and minutes (for example, 274 hours and 57 minutes). You can then adjust each estimate. Prints active at approval are excluded from later tracking.</p>
                 <form id="extruder-setup">
                     <label>Total printer hours <input type="text" inputmode="decimal" data-decimal-input name="totalHours" placeholder="${total === null ? "Enter manually" : total.toFixed(4)}"></label>
                     <label>Installed extruders <select name="count">${extruderSlots.map((_, i) =>
@@ -959,8 +988,8 @@
             const elapsed = isGear ? Math.max(0, component.hours - service.baseline_hours) : Math.max(0, now - service.baseline_time);
             const span = isGear ? interval : interval ? calendarDue(service.baseline_time, interval) - service.baseline_time : 0;
             const percent = span > 0 ? 100 * elapsed / span : 0;
-            const format = isGear ? nozzleTimeText : seconds => `${(seconds / 86400).toFixed(1)} days`;
-            const status = span > 0 ? (percent >= 100 ? "Service due" : `Remaining: ${format(span - elapsed)}`)
+            const format = isGear ? nozzleTimeText : seconds => wholeDaysText(seconds);
+            const status = span > 0 ? (percent >= 100 ? "Service due" : `Remaining: ${(isGear ? format(span - elapsed) : wholeDaysText(span - elapsed, true))}`)
                 : isGear ? "Interval disabled" : "Automatic interval unavailable";
             const units = isGear ? "h" : "months";
             const id = component.id;
@@ -969,7 +998,7 @@
             const title = extruderTasks[task];
             return `<section class="service-task" data-extruder-task="${task}">
                 <div class="maintenance-line"><b class="maintenance-heading">${title}</b></div>
-                <div>${service.history.length ? "Since service" : "Since tracking began"}: <b>${format(elapsed)}</b></div>
+                <div>${service.history.length ? "Since service" : isGear ? "Since extruder commissioning" : "Since tracking began"}: <b>${format(elapsed)}</b></div>
                 <div class="service-track" role="progressbar" aria-label="${title}" ${span > 0 ? `aria-valuenow="${Math.min(100, percent).toFixed(1)}"` : ""}>
                     <div class="service-fill ${percent >= 100 ? "due" : percent >= 80 ? "warning" : ""}" style="width:${Math.min(100, percent)}%"></div>
                 </div>
@@ -996,8 +1025,8 @@
             const {registry, printer, activity, scan_status: scanStatus} = extruderView;
             const now = Date.now() / 1000;
             extruderActivity.textContent = registry ? [
-                activity?.months ? `90-day average: ${activity.hours_per_day.toFixed(2)} active print hours/day.`
-                    : activity?.error ? `Automatic intervals unavailable. ${activity.error}.` : "Waiting for 90-day Moonraker history.",
+                activity?.months ? `30-day average: ${nozzleTimeText(activity.hours_per_day)} active print time/day.`
+                    : activity?.error ? `Automatic intervals unavailable. ${activity.error}.` : "Waiting for 30-day Moonraker history.",
                 scanStatus ? `Usage tracking paused: ${scanStatus}` : ""
             ].filter(Boolean).join(" ") : "";
             const signature = JSON.stringify([printer, registry, activity?.months, maintenancePrinterName,
@@ -1272,6 +1301,130 @@
             const el=document.getElementById(id); el.value=pluginConfig[key] || def;
             el.onchange=async()=>{try { if(!el.checkValidity()) throw Error("Invalid retention"); await savePluginSettings({[key]:Number(el.value)}); numericOriginal.set(el, el.value); } catch(e) {el.value=pluginConfig[key] || def; el.title=String(e);} };
         }
+        let maintenanceProposal = null;
+
+        async function maintenanceMigrationRequest(payload) {
+            const response = await fetch("http://127.0.0.1:" + APPLY_STATUS_PORT + "/maintenance-migration", {
+                method:"POST",
+                headers:{"X-FFZSync-Token":SETTINGS_TOKEN, "Content-Type":"application/json"},
+                body:JSON.stringify(payload)
+            });
+            const result = await response.json();
+            if (!result.ok) throw Error(result.error);
+            return result;
+        }
+
+        async function openMaintenanceMigration() {
+            const dialog = document.getElementById("maintenance-migration-dialog");
+            const status = document.getElementById("maintenance-migration-status");
+            const source = document.getElementById("maintenance-source");
+            const confirm = document.getElementById("maintenance-confirm");
+            const button = document.getElementById("maintenance-confirm-button");
+            if (!dialog.open) dialog.showModal();
+            status.textContent = "Reading printer hardware and legacy records...";
+            maintenanceProposal = null;
+            confirm.checked = false;
+            button.hidden = true;
+            document.getElementById("maintenance-confirm-label").hidden = true;
+            document.getElementById("maintenance-source-label").hidden = true;
+            source.replaceChildren();
+            try {
+                const result = await maintenanceMigrationRequest({action:"review"});
+                const statuses = {
+                    ready:"Maintenance is linked to this printer.",
+                    manual_required:"The printer did not provide usable hardware identity.",
+                    conflict:"The hardware matches multiple printer records. Resolve the ownership conflict first.",
+                    confirmation_required:"Confirm that the changed hardware belongs to printer " + result.printer_id + ".",
+                    unregistered:"Confirm the maintenance ownership of " + result.printer_name + ".",
+                    migration_required:"Confirm the maintenance ownership of " + result.printer_name + "."
+                };
+                status.textContent = statuses[result.status] || result.status;
+                if (!["unregistered", "migration_required", "confirmation_required"].includes(result.status)) return;
+                const sources = Object.entries(result.sources);
+                if (sources.length) {
+                    const prompt = new Option("Choose a legacy record", "");
+                    prompt.disabled = true;
+                    source.add(prompt);
+                    if (result.allow_new) source.add(new Option("No legacy records for this printer", "__new__"));
+                    for (const [key, counts] of sources) {
+                        source.add(new Option(key + " · " + (counts.nozzles || 0) +
+                            " nozzles, " + counts.extruders + " extruders", key));
+                    }
+                    source.selectedIndex = 0;
+                    document.getElementById("maintenance-source-label").hidden = false;
+                } else if (result.status !== "confirmation_required") {
+                    status.textContent += " This printer has no legacy records to import.";
+                }
+                maintenanceProposal = result;
+                document.getElementById("maintenance-confirm-label").hidden = false;
+                button.hidden = false;
+            } catch (error) {
+                status.textContent = error.message;
+            }
+        }
+
+        async function confirmMaintenanceMigration() {
+            const status = document.getElementById("maintenance-migration-status");
+            const button = document.getElementById("maintenance-confirm-button");
+            const source = document.getElementById("maintenance-source").value;
+            if (!maintenanceProposal || !document.getElementById("maintenance-confirm").checked) {
+                status.textContent = "Check the ownership confirmation first.";
+                return;
+            }
+            if (Object.keys(maintenanceProposal.sources).length && !source) {
+                status.textContent = "Choose the legacy records that belong to this printer.";
+                return;
+            }
+            button.disabled = true;
+            try {
+                const result = await maintenanceMigrationRequest({
+                    action:"confirm", confirmed:true, token:maintenanceProposal.token,
+                    source:source === "__new__" ? "" : source
+                });
+                if (result.status === "identity_confirmed") {
+                    await openMaintenanceMigration();
+                } else {
+                    status.textContent = "Maintenance ownership confirmed.";
+                    button.hidden = true;
+                    document.getElementById("maintenance-confirm-label").hidden = true;
+                    document.getElementById("maintenance-source-label").hidden = true;
+                }
+            } catch (error) {
+                status.textContent = error.message;
+            } finally {
+                button.disabled = false;
+            }
+        }
+
+        async function loadUnresolvedJobs(action) {
+            const status = document.getElementById("unresolved-jobs-status");
+            const list = document.getElementById("unresolved-jobs-list");
+            const buttons = status.parentElement.querySelectorAll("button");
+            buttons.forEach(button => button.disabled = true);
+            status.textContent = action === "retry" ? "Verifying print history..." : "Loading print jobs...";
+            list.replaceChildren();
+            try {
+                const response = await fetch(
+                    "http://127.0.0.1:" + APPLY_STATUS_PORT + "/unresolved-jobs?action=" + action,
+                    {method:"POST", headers:{"X-FFZSync-Token":SETTINGS_TOKEN}}
+                );
+                const result = await response.json();
+                if (!result.ok) throw Error(result.error);
+                for (const job of result.jobs) {
+                    const item = document.createElement("li");
+                    const ended = new Date(job.end * 1000).toLocaleString();
+                    item.textContent = (job.filename || "Unknown file") + " · " + job.status +
+                        " · Job " + job.job_id + " · " + ended;
+                    list.appendChild(item);
+                }
+                status.textContent = result.jobs.length ? "Awaiting verified print progress." : "No unresolved print jobs.";
+            } catch (error) {
+                status.textContent = error.message;
+            } finally {
+                buttons.forEach(button => button.disabled = false);
+            }
+        }
+
         async function cleanupNow(){const el=document.getElementById("cleanup-status");try {const r=await fetch(`http://127.0.0.1:${APPLY_STATUS_PORT}/cleanup-checkpoints`,{method:"POST",headers:{"X-FFZSync-Token":SETTINGS_TOKEN}});const d=await r.json();if(!d.ok)throw Error(d.error);el.textContent=`Removed ${d.removed} files.`;}catch(e){el.textContent=String(e);}}
         const maintenance=document.getElementById("maintenance-manager"); maintenance.open=pluginConfig.maintenance_open===true;
         maintenance.ontoggle=async()=>{if(maintenance.open!==Boolean(pluginConfig.maintenance_open))try{await savePluginSettings({maintenance_open:maintenance.open});}catch(e){maintenance.title=String(e);}};

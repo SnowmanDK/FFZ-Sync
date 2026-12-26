@@ -3,7 +3,7 @@ name: Python regression tests
 on:
   push:
     branches:
-      - diag20-nearest-filament-fallback
+      - fix/feed-gear-lifetime-baseline
   pull_request:
     paths:
       - "FFZSync/**"
@@ -18,8 +18,8 @@ jobs:
   python-regressions:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
       - name: Python syntax checks
@@ -30,11 +30,11 @@ jobs:
         run: |
           python -m pip install wheel setuptools
           python setup.py bdist_wheel
-          git archive --format=zip --prefix=FFZ_Sync_1.5.0-beta.20-diag.20/ -o dist/FFZ_Sync_1.5.0-beta.20-diag.20_Experimental_Source.zip HEAD
+          git archive --format=zip --prefix=FFZ_Sync_1.5.0-beta.26-diag.26/ -o dist/FFZ_Sync_1.5.0-beta.26-diag.26_Experimental_Source.zip HEAD
           ls -l dist
           python -c "import zipfile; from pathlib import Path; files=list(Path('dist').glob('*.whl'))+list(Path('dist').glob('*.zip')); assert len(files)==2; assert all(zipfile.ZipFile(p).testzip() is None for p in files)"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
-          name: FFZ-Sync-diag20
+          name: FFZ-Sync-diag26
           path: dist/*
           if-no-files-found: error
