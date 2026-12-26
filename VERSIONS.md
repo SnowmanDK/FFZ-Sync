@@ -2,7 +2,9 @@
 
 ## 1.5.0-beta.26-diag.26 (development)
 
-- Prepare explicit hardware identity confirmation and journaled component registry migration.
+- Confirm printer hardware and legacy ownership from Settings and migrate the component registry with a recovery journal.
+- Manage nozzles and extruders in the global inventory while keeping their IDs and maintenance history across printer moves.
+- List unresolved print jobs and retry verification from Diagnostics Display.
 - Reuse downloaded G-code for live estimates and interrupted-print checkpoints when Moonraker confirms the same active job and file revision.
 - Retain diagnostic checkpoints for unresolved jobs. Cleanup for migrated printers requires matching nozzle and extruder accounting.
 

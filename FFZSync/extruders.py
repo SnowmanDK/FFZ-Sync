@@ -235,89 +235,91 @@ class ExtruderRegistry:
             data["assignment_history"].append({"slot": key, "id": value, "time": now})
 
     def update(self, printer, request):
-        action = request.get("action")
         with self.lock:
             printers = self.read()
-            now = time.time()
-            data = printers.get(printer)
-            if action == "initialize":
-                if data is not None:
-                    raise ValueError("Extruders have already been initialized")
-                proposal = self.proposal
-                if not proposal or proposal["printer"] != printer or request.get("token") != proposal["token"]:
-                    raise ValueError("Load a fresh starting estimate for this printer")
-                entries = request.get("extruders")
-                if not isinstance(entries, list) or not 1 <= len(entries) <= len(SLOTS):
-                    raise ValueError("Enter one to four physical extruders")
-                total_hours = request.get("total_hours", proposal["total_hours"])
-                if total_hours is not None:
-                    total_hours = decimal_number(total_hours)
-                data = {"reference": {"time": proposal["cutoff"], "approved_at": now,
-                                      "total_hours": total_hours,
-                                      "source": "manual_printer_counter" if request.get("total_hours") is not None
-                                      else "moonraker_history"},
-                        "extruders": [], "assignments": {}, "assignment_history": []}
-                for slot, entry in zip(SLOTS, entries):
-                    component = self.component(entry["name"], decimal_number(entry["hours"]), proposal["cutoff"])
-                    data["extruders"].append(component)
-                    self.assign(data, slot, component["id"], proposal["cutoff"])
-                printers[printer] = data
-            elif data is None:
-                raise ValueError("Initialize Extruder Manager first")
-            elif action == "maintenance_defaults":
-                data["maintenance_defaults"] = validate_intervals(request.get("defaults"))
-            elif action == "reset_maintenance_defaults":
-                data.pop("maintenance_defaults", None)
-            elif action == "add":
-                data["extruders"].append(self.component(request.get("name"), 0, now))
-            else:
-                component_id = request.get("id")
-                component = next((item for item in data["extruders"] if item["id"] == component_id), None)
-                if component is None and (action != "assign" or component_id is not None):
-                    raise ValueError("Extruder not found")
-                if action == "assign":
-                    slot = request.get("slot")
-                    if slot not in SLOTS:
-                        raise ValueError("Invalid extruder slot")
-                    self.assign(data, slot, component_id, now)
-                elif action == "edit":
-                    name, hours = request.get("name"), decimal_number(request.get("hours"))
-                    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 40:
-                        raise ValueError("Enter a valid extruder name and lifetime")
-                    original = request.get("original_hours")
-                    if original != hours:
-                        if original != component["hours"]:
-                            raise ValueError("Lifetime updated while editing. Close and reopen the editor to review it.")
-                        gear = component["tasks"]["feed_gear"]
-                        # A lifetime correction must preserve the amount already
-                        # consumed since a recorded service. With no service
-                        # history, the full lifetime remains the service usage.
-                        if gear.get("history"):
-                            gear["baseline_hours"] += hours - component["hours"]
-                        component["hours"] = hours
-                    component["name"] = name.strip()
-                elif action in ("interval", "service"):
-                    task = request.get("task")
-                    if task not in TASKS:
-                        raise ValueError("Invalid maintenance task")
-                    service = component["tasks"][task]
-                    if action == "service":
-                        service.update(baseline_hours=component["hours"], baseline_time=now)
-                        service["history"].append({"time": now, "hours": component["hours"]})
-                    else:
-                        interval = request.get("interval")
-                        if task == "feed_gear":
-                            interval = None if interval is None else decimal_number(interval)
-                            valid = True
-                        else:
-                            valid = interval is None or type(interval) is int and 1 <= interval <= 120
-                        if not valid:
-                            raise ValueError("Invalid service interval")
-                        service["interval"] = interval
-                else:
-                    raise ValueError("Unknown extruder action")
+            data = self.apply_edit(printers.get(printer), printer, request, time.time())
+            printers[printer] = data
             self.write(printers)
             return data
+
+    def apply_edit(self, data, printer, request, now):
+        action = request.get("action")
+        if action == "initialize":
+            if data is not None:
+                raise ValueError("Extruders have already been initialized")
+            proposal = self.proposal
+            if not proposal or proposal["printer"] != printer or request.get("token") != proposal["token"]:
+                raise ValueError("Load a fresh starting estimate for this printer")
+            entries = request.get("extruders")
+            if not isinstance(entries, list) or not 1 <= len(entries) <= len(SLOTS):
+                raise ValueError("Enter one to four physical extruders")
+            total_hours = request.get("total_hours", proposal["total_hours"])
+            if total_hours is not None:
+                total_hours = decimal_number(total_hours)
+            data = {"reference": {"time": proposal["cutoff"], "approved_at": now,
+                                  "total_hours": total_hours,
+                                  "source": "manual_printer_counter" if request.get("total_hours") is not None
+                                  else "moonraker_history"},
+                    "extruders": [], "assignments": {}, "assignment_history": []}
+            for slot, entry in zip(SLOTS, entries):
+                component = self.component(entry["name"], decimal_number(entry["hours"]), proposal["cutoff"])
+                data["extruders"].append(component)
+                self.assign(data, slot, component["id"], proposal["cutoff"])
+        elif data is None:
+            raise ValueError("Initialize Extruder Manager first")
+        elif action == "maintenance_defaults":
+            data["maintenance_defaults"] = validate_intervals(request.get("defaults"))
+        elif action == "reset_maintenance_defaults":
+            data.pop("maintenance_defaults", None)
+        elif action == "add":
+            data["extruders"].append(self.component(request.get("name"), 0, now))
+        else:
+            component_id = request.get("id")
+            component = next((item for item in data["extruders"] if item["id"] == component_id), None)
+            if component is None and (action != "assign" or component_id is not None):
+                raise ValueError("Extruder not found")
+            if action == "assign":
+                slot = request.get("slot")
+                if slot not in SLOTS:
+                    raise ValueError("Invalid extruder slot")
+                self.assign(data, slot, component_id, now)
+            elif action == "edit":
+                name, hours = request.get("name"), decimal_number(request.get("hours"))
+                if not isinstance(name, str) or not 1 <= len(name.strip()) <= 40:
+                    raise ValueError("Enter a valid extruder name and lifetime")
+                original = request.get("original_hours")
+                if original != hours:
+                    if original != component["hours"]:
+                        raise ValueError("Lifetime updated while editing. Close and reopen the editor to review it.")
+                    gear = component["tasks"]["feed_gear"]
+                    # A lifetime correction must preserve the amount already
+                    # consumed since a recorded service. With no service
+                    # history, the full lifetime remains the service usage.
+                    if gear.get("history"):
+                        gear["baseline_hours"] += hours - component["hours"]
+                    component["hours"] = hours
+                component["name"] = name.strip()
+            elif action in ("interval", "service"):
+                task = request.get("task")
+                if task not in TASKS:
+                    raise ValueError("Invalid maintenance task")
+                service = component["tasks"][task]
+                if action == "service":
+                    service.update(baseline_hours=component["hours"], baseline_time=now)
+                    service["history"].append({"time": now, "hours": component["hours"]})
+                else:
+                    interval = request.get("interval")
+                    if task == "feed_gear":
+                        interval = None if interval is None else decimal_number(interval)
+                        valid = True
+                    else:
+                        valid = interval is None or type(interval) is int and 1 <= interval <= 120
+                    if not valid:
+                        raise ValueError("Invalid service interval")
+                    service["interval"] = interval
+            else:
+                raise ValueError("Unknown extruder action")
+        return data
 
     def retention_cutoffs(self):
         with self.lock:

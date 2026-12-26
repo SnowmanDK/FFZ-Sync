@@ -132,6 +132,12 @@ class ComponentRegistry:
             return updated
 
 
+def _before_component_tracking(data, printer_id, kind, end):
+    return not any(event["printer_id"] == printer_id and event["position"].startswith(kind + ":")
+                   and event["component_id"] is not None and event["time"] <= end
+                   for event in data["assignment_history"])
+
+
 def record_component_job(data, printer_id, kind, job_id, start, end, hours_by_slot):
     """Atomically account a completed job against stable historical assignments.
 
@@ -171,6 +177,8 @@ def record_component_job(data, printer_id, kind, job_id, start, end, hours_by_sl
                 raise ValueError("Invalid imported extruder checkpoint")
             if (end, job_id) <= tuple(checkpoint):
                 return copy.deepcopy(data)
+    if _before_component_tracking(data, printer_id, kind, end):
+        hours_by_slot = {}
     result = copy.deepcopy(data)
     jobs = result.setdefault("accounted_jobs", {}).setdefault(printer_id, {}).setdefault(kind, {})
     if job_id in jobs:
@@ -262,26 +270,31 @@ def scan_global_history(registry, printer_id, jobs, estimate, verify_identity):
         cp = legacy.get("extruders", {}).get("checkpoint")
         extruder_done = (jid in ledger.get("extruder", {}) or
                          (cp is not None and (end, jid) <= tuple(cp)))
-        if nozzle_done and extruder_done:
+        if ((nozzle_done or _before_component_tracking(data, printer_id, "nozzle", end)) and
+                (extruder_done or _before_component_tracking(data, printer_id, "extruder", end))):
             continue
         if not verify_identity():
             raise ValueError("Printer identity changed during history scan")
         durations = estimate(job)
-        if job["status"] != "completed" and not durations:
-            if not verify_identity():
-                raise ValueError("Printer identity changed during history scan")
+        reason = None
+        if durations is None or (job["status"] != "completed" and not durations):
+            reason = "missing_verified_progress" if job["status"] != "completed" else "job_duration_unavailable"
+        if not verify_identity():
+            raise ValueError("Printer identity changed during history scan")
+        if reason is None:
+            try:
+                account_print_job(registry, printer_id, jid, start, end, durations)
+            except ValueError as exc:
+                if str(exc) not in ("Unknown historical component", "Component changed during job"):
+                    raise
+                reason = "unverified_component_assignment"
+        if reason:
             def defer(data):
                 pending = data.setdefault("unresolved_jobs", {}).setdefault(printer_id, {})
                 pending[jid] = {"start": start, "end": end, "status": job["status"],
-                                "filename": job.get("filename"),
-                                "reason": "missing_verified_progress"}
+                                "filename": job.get("filename"), "reason": reason}
                 return data
             registry.update(defer)
             continue
-        if durations is None:
-            raise ValueError("Job duration unavailable")
-        if not verify_identity():
-            raise ValueError("Printer identity changed during history scan")
-        account_print_job(registry, printer_id, jid, start, end, durations)
         count += 1
     return count

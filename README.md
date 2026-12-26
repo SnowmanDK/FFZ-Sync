@@ -199,6 +199,14 @@ Physical nozzle replacements and assignments must be managed manually. FFZ Sync 
 
 Nozzle and extruder operating-hour estimates are recorded independently.
 
+### Maintenance ownership and migration (diag.26)
+
+Open **Settings → Diagnostics Display → Maintenance ownership** for the selected printer. Review the hardware match and confirm which legacy records belong to that physical printer. Review mixed legacy nozzle ownership before importing it. FFZ Sync preserves legacy source files and journals the import so an interrupted migration can resume.
+
+Nozzle Manager and Extruder Manager use the same physical component inventory. Unmount a component from its old printer before mounting it on the new printer. Its ID, lifetime, service records and prior mountings follow the component. Changing a printer's network address leaves its maintenance identity intact once FFZ Sync has access to the new address.
+
+Open **Unresolved print jobs** in Diagnostics Display to review deferred jobs and retry verification. An interrupted print requires a matching checkpoint and matching G-code content before its hours can be credited. For verified active jobs, FFZ Sync shares one G-code download between checkpoint hashing and live estimates while Moonraker reports the same file revision. It reads the file again when revision verification is unavailable.
+
 ### Usage Estimation
 
 Nozzle usage estimates are based on available G-code, Moonraker history and recorded physical component assignments.

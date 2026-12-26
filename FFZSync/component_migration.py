@@ -96,7 +96,9 @@ def import_from_readers(coordinator, printer_id, legacy_key, *, confirmed=False)
             raise ValueError("Pending migration must be recovered first")
         if not confirmed:
             return "confirmation_required"
-        nozzles = coordinator.readers["nozzles"]()
+        registry = coordinator.readers["components"]()
+        # The first confirmed import owns the single legacy nozzle inventory.
+        nozzles = {} if registry.get("legacy_imports") else coordinator.readers["nozzles"]()
         extruders = coordinator.readers["extruders"]()
         # The nozzle inventory is global in the legacy format. Refuse mixed
         # historical ownership rather than attributing it to the current UUID.

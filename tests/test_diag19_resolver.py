@@ -20,7 +20,7 @@ BUNDLE = None
 NS = {
     "math": math, "re": re, "DEFAULT_FILAMENT_MAPPING": {},
     "debug_event": lambda *args, **kwargs: EVENTS.append((args, kwargs)),
-    "active_printer_identity": lambda: "test-printer",
+    "active_printer_connection": lambda: ("test-printer", "host"),
     "_vendor_preset_log_state": {},
     "orca": SimpleNamespace(host=SimpleNamespace(preset_bundle=lambda: BUNDLE)),
 }

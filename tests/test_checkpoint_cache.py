@@ -1,5 +1,6 @@
 
 import ast
+import datetime
 import hashlib
 import io
 from pathlib import Path
@@ -19,7 +20,7 @@ class CheckpointCacheTests(unittest.TestCase):
         self.revision = Mock(return_value=100.25)
         self.job = Mock(return_value=("001", 50))
         self.namespace = {
-            "hashlib": hashlib, "secrets": secrets,
+            "hashlib": hashlib, "secrets": secrets, "datetime": datetime,
             "urllib": Mock(parse=urllib.parse, request=Mock(Request=urllib.request.Request,
                                                             urlopen=self.download)),
             "_checkpoint_sessions": {}, "_live_estimate_cache": {},
