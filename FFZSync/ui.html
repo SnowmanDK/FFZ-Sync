@@ -329,6 +329,13 @@
             <section class="settings-card">
                 <div class="section-title">Diagnostics Display</div>
                 <label>Log Level <select id="log-level"><option>ALL EVENTS</option><option>WARN &amp; ERROR</option><option>ERROR ONLY</option></select></label>
+                <details style="margin:10px 0;">
+                    <summary>Unresolved print jobs</summary>
+                    <button type="button" onclick="loadUnresolvedJobs('list')">Refresh list</button>
+                    <button type="button" onclick="loadUnresolvedJobs('retry')">Retry verification</button>
+                    <p id="unresolved-jobs-status" role="status"></p>
+                    <ul id="unresolved-jobs-list"></ul>
+                </details>
                 <div style="margin:10px 0;color:#aaa;font-size:11px;">Checkpoint retention</div>
                 <label>Days <input id="checkpoint-days" type="number" min="1" max="100000" style="width:65px;"></label>
                 <label>Files <input id="checkpoint-count" type="number" min="1" max="100000" style="width:65px;"></label>
@@ -1276,6 +1283,35 @@
             const el=document.getElementById(id); el.value=pluginConfig[key] || def;
             el.onchange=async()=>{try { if(!el.checkValidity()) throw Error("Invalid retention"); await savePluginSettings({[key]:Number(el.value)}); numericOriginal.set(el, el.value); } catch(e) {el.value=pluginConfig[key] || def; el.title=String(e);} };
         }
+        async function loadUnresolvedJobs(action) {
+            const status = document.getElementById("unresolved-jobs-status");
+            const list = document.getElementById("unresolved-jobs-list");
+            const buttons = status.parentElement.querySelectorAll("button");
+            buttons.forEach(button => button.disabled = true);
+            status.textContent = action === "retry" ? "Verifying print history..." : "Loading print jobs...";
+            list.replaceChildren();
+            try {
+                const response = await fetch(
+                    "http://127.0.0.1:" + APPLY_STATUS_PORT + "/unresolved-jobs?action=" + action,
+                    {method:"POST", headers:{"X-FFZSync-Token":SETTINGS_TOKEN}}
+                );
+                const result = await response.json();
+                if (!result.ok) throw Error(result.error);
+                for (const job of result.jobs) {
+                    const item = document.createElement("li");
+                    const ended = new Date(job.end * 1000).toLocaleString();
+                    item.textContent = (job.filename || "Unknown file") + " · " + job.status +
+                        " · Job " + job.job_id + " · " + ended;
+                    list.appendChild(item);
+                }
+                status.textContent = result.jobs.length ? "Awaiting verified print progress." : "No unresolved print jobs.";
+            } catch (error) {
+                status.textContent = error.message;
+            } finally {
+                buttons.forEach(button => button.disabled = false);
+            }
+        }
+
         async function cleanupNow(){const el=document.getElementById("cleanup-status");try {const r=await fetch(`http://127.0.0.1:${APPLY_STATUS_PORT}/cleanup-checkpoints`,{method:"POST",headers:{"X-FFZSync-Token":SETTINGS_TOKEN}});const d=await r.json();if(!d.ok)throw Error(d.error);el.textContent=`Removed ${d.removed} files.`;}catch(e){el.textContent=String(e);}}
         const maintenance=document.getElementById("maintenance-manager"); maintenance.open=pluginConfig.maintenance_open===true;
         maintenance.ontoggle=async()=>{if(maintenance.open!==Boolean(pluginConfig.maintenance_open))try{await savePluginSettings({maintenance_open:maintenance.open});}catch(e){maintenance.title=String(e);}};

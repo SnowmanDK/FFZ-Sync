@@ -1024,7 +1024,18 @@ def _maintenance_moonraker_request(address, endpoint):
         return json.load(response)
 
 
-def _scan_migrated_component_history(address):
+def _unresolved_component_jobs():
+    address = active_printer_identity()[1]
+    if not address or not printer_host_declared(address):
+        raise ValueError("Select a printer with Moonraker access")
+    decision = maintenance_identity(_printer_registry, address, _maintenance_moonraker_request,
+                                    _component_registry, MigrationJournal(USER_CONFIG_DIR))
+    if decision["status"] != "ready":
+        raise ValueError("Maintenance identity: " + decision["status"])
+    return address, decision["printer_id"]
+
+
+def _scan_migrated_component_history(address, *, expected_printer_id=None):
     """Use only fresh hardware identity for global accounting."""
     def resolve():
         return maintenance_identity(_printer_registry, address,
@@ -1034,6 +1045,8 @@ def _scan_migrated_component_history(address):
     if decision["status"] != "ready":
         raise ValueError("Maintenance identity: " + decision["status"])
     pid = decision["printer_id"]
+    if expected_printer_id is not None and pid != expected_printer_id:
+        raise ValueError("Selected printer changed")
     def verify():
         current = resolve()
         return current.get("status") == "ready" and current.get("printer_id") == pid
@@ -1041,7 +1054,12 @@ def _scan_migrated_component_history(address):
     def estimate(job):
         if job["status"] != "completed" and not interrupted_checkpoint(pid, job):
             return None
-        result = _estimate_history_job(address, job, printer_id=pid)
+        try:
+            result = _estimate_history_job(address, job, printer_id=pid)
+        except urllib.error.HTTPError as error:
+            if job["status"] != "completed" and error.code in (404, 410):
+                return None
+            raise
         return None if result is None else {tool: value[0] for tool, value in result.items()}
     if not verify():
         raise ValueError("Printer identity changed during history retrieval")
@@ -1265,7 +1283,7 @@ class _ApplyStatusHandler(BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
     def do_OPTIONS(self):
-        if self.path.split("?", 1)[0] not in ("/save-settings", "/sync-now", "/request-printer-access", "/request-spoolman-access", "/nozzles", "/edit-spool", "/cleanup-checkpoints", "/refresh-diagnostic", "/extruders"):
+        if self.path.split("?", 1)[0] not in ("/save-settings", "/sync-now", "/request-printer-access", "/request-spoolman-access", "/nozzles", "/edit-spool", "/cleanup-checkpoints", "/refresh-diagnostic", "/extruders", "/unresolved-jobs"):
             self.send_error(404)
             return
         self.send_response(204)
@@ -1275,6 +1293,26 @@ class _ApplyStatusHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_POST(self):
+        if self.path.split("?", 1)[0] == "/unresolved-jobs":
+            if not secrets.compare_digest(self.headers.get("X-FFZSync-Token", ""), self.server.settings_token):
+                self._settings_reply(403, {"ok": False, "error": "Unauthorized maintenance request"})
+                return
+            try:
+                address, printer_id = _unresolved_component_jobs()
+                action = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("action", ["list"])[0]
+                if action == "retry":
+                    _scan_migrated_component_history(address, expected_printer_id=printer_id)
+                elif action != "list":
+                    raise ValueError("Unknown maintenance action")
+                if _unresolved_component_jobs() != (address, printer_id):
+                    raise ValueError("Selected printer changed")
+                jobs = _component_registry.read().get("unresolved_jobs", {}).get(printer_id, {})
+                rows = [{"job_id": jid, **job} for jid, job in sorted(
+                    jobs.items(), key=lambda entry: (entry[1]["end"], entry[0]), reverse=True)]
+                self._settings_reply(200, {"ok": True, "jobs": rows})
+            except (OSError, ValueError, KeyError) as exc:
+                self._settings_reply(400, {"ok": False, "error": str(exc)})
+            return
         if self.path.split("?", 1)[0] == "/extruders":
             if not secrets.compare_digest(self.headers.get("X-FFZSync-Token", ""), self.server.settings_token):
                 self._settings_reply(403, {"ok": False, "error": "Unauthorized extruder request"})
