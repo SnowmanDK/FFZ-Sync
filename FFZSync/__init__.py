@@ -22,7 +22,7 @@ import secrets
 import hashlib
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from .extruders import ExtruderRegistry, number as valid_extruder_number
+from .extruders import ExtruderRegistry, moonraker, number as valid_extruder_number
 from .printer_identity import PrinterRegistry, MigrationJournal, MigrationCoordinator, maintenance_identity
 from .components import ComponentRegistry, scan_global_history, component_at
 
@@ -253,16 +253,12 @@ def _maintenance_migration_coordinator():
     )
 
 
-def _append_progress_diagnostic(printer_ip, snapshot):
-    """Append each successful progress snapshot to one JSONL file per observed print.
-
-    Sessions are detected from filename, progress/elapsed-time resets and inactivity.
-    This is best-effort diagnostic telemetry, not proof of executed G-code.
-    """
+def _progress_session(key, snapshot):
+    """Track a contiguous observation of a print."""
     now = snapshot["captured_at"]
     duration = snapshot.get("print_duration")
     progress = snapshot.get("progress")
-    previous = _checkpoint_sessions.get(printer_ip)
+    previous = _checkpoint_sessions.get(key)
     restart = previous is None or previous["filename"] != snapshot["filename"]
     if not restart and isinstance(duration, (int, float)) and isinstance(previous["duration"], (int, float)):
         restart = duration + 5 < previous["duration"]
@@ -270,17 +266,37 @@ def _append_progress_diagnostic(printer_ip, snapshot):
         restart = progress + 0.05 < previous["progress"]
     if not restart and now - previous["last_seen"] > 600:
         restart = True  # Ambiguous after a long outage: start a new diagnostic segment.
+    if not restart and snapshot.get("moonraker_job_id"):
+        restart = (snapshot["moonraker_job_id"], snapshot["moonraker_job_start"]) != previous.get("job")
+    if not restart and "file_size" in previous:
+        elapsed = snapshot.get("total_duration")
+        previous_elapsed = previous["total_duration"]
+        restart = (snapshot["file_size"] != previous["file_size"] or
+                   snapshot["file_position"] < previous["file_position"] or
+                   (isinstance(elapsed, (int, float)) and
+                    isinstance(previous_elapsed, (int, float)) and elapsed < previous_elapsed))
     if restart:
         import datetime
         stamp = datetime.datetime.fromtimestamp(now, datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        key = hashlib.sha256((printer_ip + "\0" + snapshot["filename"]).encode("utf-8")).hexdigest()[:12]
-        session = stamp + "_" + key + "_" + secrets.token_hex(3)
+        digest = hashlib.sha256((key + "\0" + snapshot["filename"]).encode("utf-8")).hexdigest()[:12]
+        session = stamp + "_" + digest + "_" + secrets.token_hex(3)
         previous = {"filename": snapshot["filename"], "session": session,
                     "duration": None, "progress": None, "last_seen": now,
                     "last_signature": None}
-        _checkpoint_sessions[printer_ip] = previous
+        _checkpoint_sessions[key] = previous
+    previous.update(duration=duration, progress=progress, last_seen=now,
+                    file_size=snapshot["file_size"], file_position=snapshot["file_position"],
+                    total_duration=snapshot.get("total_duration"))
+    if snapshot.get("moonraker_job_id"):
+        previous["job"] = snapshot["moonraker_job_id"], snapshot["moonraker_job_start"]
+    return previous
+
+
+def _append_progress_diagnostic(key, snapshot, previous):
+    """Append one JSONL entry per distinct observation."""
     signature = (snapshot["file_position"], snapshot.get("channel"),
-                 snapshot.get("print_duration"), snapshot.get("filament_used"))
+                 snapshot.get("print_duration"), snapshot.get("filament_used"),
+                 snapshot.get("gcode_sha256"))
     if signature == previous["last_signature"]:
         previous["last_seen"] = now
         return
@@ -288,15 +304,87 @@ def _append_progress_diagnostic(printer_ip, snapshot):
     path = os.path.join(CHECKPOINT_HISTORY_DIR, "print_" + previous["session"] + ".jsonl")
     entry = dict(snapshot)
     entry["session_id"] = previous["session"]
-    entry["printer_key"] = hashlib.sha256(printer_ip.encode("utf-8")).hexdigest()[:12]
+    entry["printer_key"] = hashlib.sha256(key.encode("utf-8")).hexdigest()[:12]
     entry["schema_version"] = 1
     # Bound the diagnostic file size. Never interfere with printer control.
     if os.path.exists(path) and os.path.getsize(path) >= 5 * 1024 * 1024:
         return
     with open(path, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n")
-    previous.update(duration=duration, progress=progress, last_seen=now,
-                    last_signature=signature)
+    previous["last_signature"] = signature
+
+
+def _live_session_cache(key, session, snapshot):
+    sid = session["session"]
+    cached = _live_estimate_cache.get(key)
+    if not cached or cached["session"] != sid:
+        # Keep at most one bounded G-code cache.
+        _live_estimate_cache.clear()
+        cached = {"session": sid, "filename": snapshot["filename"],
+                  "first_seen": snapshot["captured_at"], "raw": None,
+                  "last_position": None, "last_attempt": -1e9}
+        _live_estimate_cache[key] = cached
+    return cached
+
+
+def _checkpoint_file_revision(printer_ip, filename, size):
+    directory, _, basename = filename.lstrip("/").rpartition("/")
+    path = "gcodes/" + directory if directory else "gcodes"
+    result = moonraker(printer_ip, "/server/files/directory", path=path)
+    for entry in result.get("files", []):
+        if entry.get("filename") == basename:
+            modified = entry.get("modified")
+            if entry.get("size") == size and type(modified) in (float, int) and math.isfinite(modified) and modified > 0:
+                return modified
+    return None
+
+
+def _checkpoint_active_job(printer_ip, filename):
+    result = moonraker(printer_ip, "/server/history/list", limit=1, order="desc")
+    jobs = result.get("jobs", [])
+    if jobs:
+        job = jobs[0]
+        if (job.get("filename") == filename and job.get("status") == "in_progress"
+                and job.get("job_id") and type(job.get("start_time")) in (float, int)
+                and math.isfinite(job["start_time"])):
+            return str(job["job_id"]), job["start_time"]
+    return None
+
+
+def _verify_checkpoint_gcode(printer_ip, snapshot, session, cached):
+    size = snapshot["file_size"]
+    if session.get("gcode_changed") or size > 30 * 1024 * 1024:
+        return
+    filename = snapshot["filename"]
+    try:
+        revision = _checkpoint_file_revision(printer_ip, filename, size)
+    except (OSError, ValueError):
+        revision = None
+    if (revision is not None and snapshot.get("moonraker_job_id")
+            and revision == cached.get("file_revision")):
+        return cached["gcode_sha256"]
+
+    url = urllib.parse.quote(filename.lstrip("/"), safe="/")
+    request = urllib.request.Request("http://" + printer_ip + ":7125/server/files/gcodes/" + url,
+                                     headers={"User-Agent": "FFZ Sync", "Cache-Control": "no-cache"})
+    with urllib.request.urlopen(request, timeout=4) as response:
+        raw = response.read(size + 1)
+    if snapshot.get("moonraker_job_id") and _checkpoint_active_job(printer_ip, filename) != (
+            snapshot["moonraker_job_id"], snapshot["moonraker_job_start"]):
+        return
+    if revision is not None and revision != _checkpoint_file_revision(printer_ip, filename, size):
+        session["gcode_changed"] = True
+        return
+    if len(raw) != size:
+        session["gcode_changed"] = True
+        return
+    digest = cached["gcode_sha256"] if raw == cached["raw"] else hashlib.sha256(raw).hexdigest()
+    if session.get("gcode_sha256", digest) != digest:
+        session["gcode_changed"] = True
+        return
+    session["gcode_sha256"] = digest
+    cached.update(raw=raw, gcode_sha256=digest, file_revision=revision)
+    return digest
 
 
 def capture_print_progress_checkpoint(printer_ip, *, printer_id=None, verify_identity=None):
@@ -322,6 +410,7 @@ def capture_print_progress_checkpoint(printer_ip, *, printer_id=None, verify_ide
         return _checkpoint_sessions.get(key, {}).get("filename") == stats.get("filename")
     if stats.get("state") != "printing" or sd.get("is_active") is not True:
         _checkpoint_sessions.pop(key, None)
+        _live_estimate_cache.pop(key, None)
         return False
     filename = stats.get("filename")
     position = sd.get("file_position")
@@ -343,21 +432,28 @@ def capture_print_progress_checkpoint(printer_ip, *, printer_id=None, verify_ide
         "note": "Diagnostic only; file_position is not proven to equal executed motion"
     }
     if printer_id is not None:
-        # Bind the observation to the actual bytes available at capture time.
-        filename_url = urllib.parse.quote(filename.lstrip("/"), safe="/")
-        cached = _live_estimate_cache.get(key, {})
-        raw = cached.get("raw") if cached.get("filename") == filename else None
-        # Never reuse a previous session digest for a new observation.
-        if size <= 30 * 1024 * 1024:
-            request = urllib.request.Request(base + "/server/files/gcodes/" + filename_url,
-                                             headers={"User-Agent": "FFZ Sync"})
-            with urllib.request.urlopen(request, timeout=4) as response:
-                raw = response.read(size + 1)
-            if len(raw) == size:
-                snapshot["gcode_sha256"] = hashlib.sha256(raw).hexdigest()
-    if printer_id is not None and not verify_identity():
-        raise ValueError("Printer identity changed during progress capture")
+        try:
+            job = _checkpoint_active_job(printer_ip, filename)
+        except (OSError, ValueError):
+            job = None
+        if job:
+            snapshot["moonraker_job_id"], snapshot["moonraker_job_start"] = job
     with _progress_lock:
+        session = _progress_session(key, snapshot)
+        if printer_id is not None:
+            cached = _live_session_cache(key, session, snapshot)
+            try:
+                digest = _verify_checkpoint_gcode(printer_ip, snapshot, session, cached)
+                if digest:
+                    snapshot["gcode_sha256"] = digest
+            except (OSError, ValueError):
+                cached["valid"] = False
+            if not snapshot.get("gcode_sha256"):
+                cached.update(valid=False, last_position=None)
+            if not verify_identity():
+                _checkpoint_sessions.pop(key, None)
+                _live_estimate_cache.pop(key, None)
+                raise ValueError("Printer identity changed during progress capture")
         try:
             with open(PRINT_PROGRESS_PATH, "r", encoding="utf-8") as fh:
                 document = json.load(fh)
@@ -373,7 +469,7 @@ def capture_print_progress_checkpoint(printer_ip, *, printer_id=None, verify_ide
             os.fsync(fh.fileno())
         os.replace(PRINT_PROGRESS_PENDING_PATH, PRINT_PROGRESS_PATH)
         try:
-            _append_progress_diagnostic(key, snapshot)
+            _append_progress_diagnostic(key, snapshot, session)
         except Exception as exc:
             # Diagnostics must never interrupt existing checkpoint or nozzle logic.
             kind = type(exc).__name__
@@ -682,14 +778,11 @@ def capture_live_nozzle_estimate(printer_ip, snapshot, *, printer_id=None, verif
     if not session or session["filename"] != snapshot["filename"]:
         return
     sid = session["session"]
-    cached = _live_estimate_cache.get(key)
-    if not cached or cached["session"] != sid:
-        # Keep at most one bounded G-code cache, and download once per session.
-        _live_estimate_cache.clear()
-        cached = {"session": sid, "filename": snapshot["filename"],
-                  "first_seen": snapshot["captured_at"], "raw": None,
-                  "last_position": None, "last_attempt": -1e9}
-        _live_estimate_cache[key] = cached
+    cached = _live_session_cache(key, session, snapshot)
+    if printer_id is not None and not snapshot.get("gcode_sha256"):
+        cached["valid"] = False
+        cached["last_position"] = None
+        return
     if cached["raw"] is None:
         if time.monotonic() - cached["last_attempt"] < 60:
             return
@@ -763,7 +856,9 @@ def interrupted_checkpoint(printer_ip, job):
     key = hashlib.sha256(printer_ip.encode("utf-8")).hexdigest()[:12]
     candidates = []
     def consider(row):
-        if (row.get("filename") == job["filename"] and
+        if (row.get("moonraker_job_id", str(job.get("job_id"))) == str(job.get("job_id")) and
+                row.get("moonraker_job_start", job["start_time"]) == job["start_time"] and
+                row.get("filename") == job["filename"] and
                 job["start_time"] <= row.get("captured_at", -1) <= job["end_time"] and
                 type(row.get("file_position")) is int and type(row.get("file_size")) is int and
                 0 <= row["file_position"] <= row["file_size"]):
